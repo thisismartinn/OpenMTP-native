@@ -162,7 +162,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Connect Device"
             item.paletteLabel = "Connect Device"
-            item.toolTip = "Connect to the Android device (mock unless OPENMTP_USE_REAL_DEVICE=1)"
+            item.toolTip = "Connect to the Android device (mock only if OPENMTP_USE_MOCK_DEVICE=1)"
             item.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: "Connect Device")
             item.target = self
             item.action = #selector(toolbarConnectDevice)

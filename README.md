@@ -27,7 +27,8 @@ lightweight, fast, and simple where the original uses Electron.
       single pane later — no local-disk browser; uploads via file
       picker/Finder drag, downloads to a chosen folder);
       verified launching in both mock mode and real-device mode
-      (`OPENMTP_USE_REAL_DEVICE=1`, Nothing A069P root listing = 16 entries)
+      (Nothing A069P root listing = 16 entries). Real device is the
+      default; the mock is opt-in via `OPENMTP_USE_MOCK_DEVICE=1`
 - [x] Phase 4 — Real device support: USB hotplug auto-connect via IOKit
       matching notifications (Android vendor-ID filtered), storage picker
 - [x] Phase 5 — Transfers in the UI: transfer bar with progress/speed and
@@ -105,9 +106,11 @@ swift test                               # unit tests (fixtures + mock session)
 swift run kalam-swift-probe              # Phase 2 CLI: print device root listing
 
 swift build --product OpenMTPNative      # build the app
-./.build/debug/OpenMTPNative             # mock device (no phone needed)
-OPENMTP_USE_REAL_DEVICE=1 OPENMTP_DEBUG=1 ./.build/debug/OpenMTPNative
-                                         # real device via Kalam; debug logs to stderr
+./.build/debug/OpenMTPNative             # real device by default (empty state if none plugged in)
+OPENMTP_USE_MOCK_DEVICE=1 ./.build/debug/OpenMTPNative
+                                         # development mock only (fake phone, no hardware needed)
+OPENMTP_DEBUG=1 ./.build/debug/OpenMTPNative
+                                         # + debug logs to stderr
 ```
 
 The device pane auto-connects on launch and, in real-device mode, whenever

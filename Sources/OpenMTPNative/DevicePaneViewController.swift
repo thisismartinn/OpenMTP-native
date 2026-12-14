@@ -4,9 +4,11 @@ import KalamBridge
 import MTPDomain
 
 /// Device pane: browses the phone through any `MTPDeviceSession`.
-/// Defaults to the in-memory mock; set `OPENMTP_USE_REAL_DEVICE=1` to talk
-/// to a real device over Kalam. In real mode a USB watcher auto-connects
-/// when a phone is plugged in and marks the pane disconnected on removal.
+/// Defaults to a real device over Kalam (showing the connect-to-Android
+/// empty state when nothing is plugged in); set
+/// `OPENMTP_USE_MOCK_DEVICE=1` for the in-memory mock used in development.
+/// A USB watcher auto-connects when a phone is plugged in and marks the
+/// pane disconnected on removal.
 final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDelegate {
     private var session: MTPDeviceSession?
     private var storages: [MTPStorage] = []
@@ -48,9 +50,14 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     var isConnected: Bool { connected }
     var hasSelection: Bool { !selectedItems.isEmpty }
 
-    private var useRealDevice: Bool {
-        ProcessInfo.processInfo.environment["OPENMTP_USE_REAL_DEVICE"] == "1"
+    /// Real hardware is the default for end users. The mock exists only
+    /// for development/tests and must be opted into explicitly —
+    /// otherwise a normal launch would misleadingly show a fake phone.
+    private var useMockDevice: Bool {
+        ProcessInfo.processInfo.environment["OPENMTP_USE_MOCK_DEVICE"] == "1"
     }
+
+    private var useRealDevice: Bool { !useMockDevice }
 
     private func debugLog(_ message: String) {
         if ProcessInfo.processInfo.environment["OPENMTP_DEBUG"] == "1" {
@@ -83,7 +90,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         pathField.stringValue = "/"
         statusLabel.stringValue = useRealDevice
             ? "Waiting for device — plug in your phone in File Transfer mode…"
-            : "Mock device — press Connect."
+            : "Mock device (OPENMTP_USE_MOCK_DEVICE=1) — press Connect."
         view.window?.title = "Android Device"
         setupEmptyState()
         connect()
@@ -203,7 +210,13 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
                     self.titleLabel.stringValue = "Android Device"
                     self.view.window?.title = "Android Device"
                     self.setBusy(false)
-                    self.showStatus("Connection failed: \(error.localizedDescription)", isError: true)
+                    let friendly: String
+                    if case .kalam(let type, _) = error as? MTPError, type == "ErrorMtpDetectFailed" {
+                        friendly = "No device connected — plug in your phone, unlock it, and set USB to File Transfer."
+                    } else {
+                        friendly = "Connection failed: \(error.localizedDescription)"
+                    }
+                    self.showStatus(friendly, isError: true)
                     self.updateEmptyState()
                 }
             }
