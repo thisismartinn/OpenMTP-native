@@ -23,6 +23,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private static let downloadItemID = NSToolbarItem.Identifier("download")
     private static let folderItemID = NSToolbarItem.Identifier("downloadFolder")
     private static let upItemID = NSToolbarItem.Identifier("up")
+    private static let searchItemID = NSToolbarItem.Identifier("search")
 
     override func loadView() {
         let root = NSView()
@@ -136,7 +137,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         // leading edge, transfers in the middle, Connect/Refresh trailing,
         // with fixed spaces separating the groups.
         [Self.upItemID, .flexibleSpace, .space, Self.uploadItemID, Self.downloadItemID,
-         Self.folderItemID, .space, Self.connectItemID, Self.refreshItemID]
+         Self.folderItemID, .space, Self.connectItemID, Self.refreshItemID, Self.searchItemID]
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
@@ -164,6 +165,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             item.paletteLabel = "Connect Device"
             item.toolTip = "Connect to the Android device (mock only if OPENMTP_USE_MOCK_DEVICE=1)"
             item.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: "Connect Device")
+            item.minSize = NSSize(width: 32, height: 28)
+            item.maxSize = NSSize(width: 32, height: 28)
             item.target = self
             item.action = #selector(toolbarConnectDevice)
             return item
@@ -173,6 +176,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             item.paletteLabel = "Refresh"
             item.toolTip = "Refresh the device pane"
             item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh")
+            item.minSize = NSSize(width: 32, height: 28)
+            item.maxSize = NSSize(width: 32, height: 28)
             item.target = self
             item.action = #selector(toolbarRefreshAll)
             return item
@@ -196,6 +201,14 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
                                    symbol: "chevron.up",
                                    toolTip: "Up one folder",
                                    target: devicePane, action: #selector(BrowserPaneViewController.handleUp))
+        case Self.searchItemID:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Search"
+            item.paletteLabel = "Search"
+            item.toolTip = "Search in current folder"
+            item.view = devicePane.makeSearchField()
+            item.minSize = NSSize(width: 230, height: 28)
+            return item
         case .space:
             return NSToolbarItem(itemIdentifier: itemIdentifier)
         default:
@@ -211,6 +224,10 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         item.paletteLabel = label
         item.toolTip = toolTip
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        // Uniform item widths keep glyph centers evenly spaced even
+        // though individual symbols have different optical widths.
+        item.minSize = NSSize(width: 32, height: 28)
+        item.maxSize = NSSize(width: 32, height: 28)
         item.target = target
         item.action = action
         return item

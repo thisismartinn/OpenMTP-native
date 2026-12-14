@@ -74,14 +74,23 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         busyIndicator.controlSize = .small
         busyIndicator.isHidden = true
         busyIndicator.setAccessibilityLabel("Loading")
-        searchField.placeholderString = "Search in current folder"
-        searchField.delegate = self
-        searchField.setAccessibilityLabel("Search in current folder")
-        searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
         storagePopup.target = self
         storagePopup.action = #selector(storageChanged)
         storagePopup.isHidden = true
-        return [busyIndicator, storagePopup, searchField]
+        return [busyIndicator, storagePopup]
+    }
+
+    /// The search field lives in the window toolbar (Finder pattern —
+    /// toolbars.md › Navigation), not in the pane header. Created once
+    /// and owned by the toolbar item's view.
+    func makeSearchField() -> NSSearchField {
+        searchField.placeholderString = "Search in current folder"
+        searchField.delegate = self
+        searchField.setAccessibilityLabel("Search in current folder")
+        if searchField.superview == nil {
+            searchField.widthAnchor.constraint(equalToConstant: 230).isActive = true
+        }
+        return searchField
     }
 
     override func viewDidLoad() {
