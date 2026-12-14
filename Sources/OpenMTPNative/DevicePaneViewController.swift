@@ -97,8 +97,12 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         super.viewDidAppear()
         // Don't let the search field steal keyboard focus on launch;
         // the file list is where typing (arrows, type-select) belongs.
-        if view.window?.firstResponder === searchField {
-            view.window?.makeFirstResponder(tableView)
+        // Async: first-responder assignment settles after viewDidAppear.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.view.window?.firstResponder === self.searchField {
+                self.view.window?.makeFirstResponder(self.tableView)
+            }
         }
     }
 

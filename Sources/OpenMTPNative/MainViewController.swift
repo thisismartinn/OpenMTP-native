@@ -132,8 +132,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, Self.upItemID, Self.uploadItemID, Self.downloadItemID,
-         Self.folderItemID, Self.connectItemID, Self.refreshItemID]
+        // Grouped per toolbars.md › Item groupings: navigation (Up) at the
+        // leading edge, transfers in the middle, Connect/Refresh trailing,
+        // with fixed spaces separating the groups.
+        [Self.upItemID, .flexibleSpace, .space, Self.uploadItemID, Self.downloadItemID,
+         Self.folderItemID, .space, Self.connectItemID, Self.refreshItemID]
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
@@ -193,6 +196,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
                                    symbol: "chevron.up",
                                    toolTip: "Up one folder",
                                    target: devicePane, action: #selector(BrowserPaneViewController.handleUp))
+        case .space:
+            return NSToolbarItem(itemIdentifier: itemIdentifier)
         default:
             return nil
         }
