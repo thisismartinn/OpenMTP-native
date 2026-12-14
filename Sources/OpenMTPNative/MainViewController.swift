@@ -133,11 +133,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        // Grouped per toolbars.md › Item groupings: navigation (Up) at the
-        // leading edge, transfers in the middle, Connect/Refresh trailing,
-        // with fixed spaces separating the groups.
-        [Self.upItemID, .flexibleSpace, .space, Self.uploadItemID, Self.downloadItemID,
-         Self.folderItemID, .space, Self.connectItemID, Self.refreshItemID, Self.searchItemID]
+        // Uniform system spacing between items: fixed .space separators
+        // made some gaps visibly larger than others. Search trails last
+        // (Finder pattern); grouping is by adjacent related actions.
+        [Self.upItemID, .flexibleSpace, Self.uploadItemID, Self.downloadItemID,
+         Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.searchItemID]
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
@@ -206,7 +206,22 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             item.label = "Search"
             item.paletteLabel = "Search"
             item.toolTip = "Search in current folder"
-            item.view = devicePane.makeSearchField()
+            // Center the field vertically in a container: a bare
+            // NSSearchField as item.view sits low relative to the
+            // icon items' center line.
+            let container = NSView()
+            container.translatesAutoresizingMaskIntoConstraints = false
+            let field = devicePane.makeSearchField()
+            field.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(field)
+            NSLayoutConstraint.activate([
+                field.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                field.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                field.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                field.heightAnchor.constraint(equalToConstant: 28),
+                container.widthAnchor.constraint(greaterThanOrEqualToConstant: 230),
+            ])
+            item.view = container
             item.minSize = NSSize(width: 230, height: 28)
             return item
         case .space:

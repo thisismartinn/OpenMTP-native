@@ -116,9 +116,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         // Async: first-responder assignment settles after viewDidAppear.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if self.view.window?.firstResponder === self.searchField {
-                self.view.window?.makeFirstResponder(self.tableView)
-            }
+            self.view.window?.makeFirstResponder(self.tableView)
         }
     }
 
