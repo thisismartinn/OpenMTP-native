@@ -161,6 +161,8 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         tableView.rowHeight = max(22, bodyFont.boundingRectForFont.height + 6)
         tableView.usesAlternatingRowBackgroundColors = true
         tableView.allowsMultipleSelection = true
+        tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
+        tableView.setDraggingSourceOperationMask(.copy, forLocal: true)
 
         func column(_ id: String, _ title: String, _ width: CGFloat) {
             let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))

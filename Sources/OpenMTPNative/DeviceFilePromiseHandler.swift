@@ -14,6 +14,10 @@ final class DeviceFilePromiseHandler: NSObject, NSFilePromiseProviderDelegate {
     private let fileName: String
     private let isFolder: Bool
 
+    /// Called when the promised write finishes (the pane unregisters
+    /// its strong reference so the handler can deallocate).
+    var onFinish: ((DeviceFilePromiseHandler) -> Void)?
+
     var fileType: String {
         if isFolder { return UTType.directory.identifier }
         let ext = (fileName as NSString).pathExtension
@@ -75,6 +79,7 @@ final class DeviceFilePromiseHandler: NSObject, NSFilePromiseProviderDelegate {
                 resultError = error
             }
             try? fm.removeItem(at: staging)
+            self.onFinish?(self)
             completionHandler(resultError)
         }
     }

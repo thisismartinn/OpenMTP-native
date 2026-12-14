@@ -34,6 +34,12 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     private var emptyConnectButton: NSButton?
     private var isBusy = false
     private var didInitialFocusRedirect = false
+    /// Strong references to in-flight drag promise handlers. The
+    /// provider's delegate is weak and AppKit's retention of the
+    /// provider alone is not guaranteed for the whole drag+write —
+    /// a deallocated delegate makes Finder drops fail silently.
+    private var activePromiseHandlers: Set<DeviceFilePromiseHandler> = []
+    private var didPromiseSelfTest = false
 
     /// Where downloads land. Defaults to ~/Downloads (persisted).
     private(set) var downloadDirectory: URL = {
@@ -274,6 +280,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
             self.applyFilter()
             self.setBusy(false)
             self.refreshTable()
+            self.runPromiseSelfTestIfEnabled()
         }
     }
 
@@ -600,9 +607,41 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         let handler = DeviceFilePromiseHandler(
             session: session, storageID: storageID, devicePath: item.path,
             fileName: item.name, isFolder: item.isFolder)
+        activePromiseHandlers.insert(handler)
+        handler.onFinish = { [weak self] finished in
+            self?.activePromiseHandlers.remove(finished)
+        }
         let provider = NSFilePromiseProvider(fileType: handler.fileType, delegate: handler)
         provider.userInfo = handler
         return provider
+    }
+
+    /// Dev self-test (OPENMTP_PROMISE_SELFTEST=1): exercises the promise
+    /// write path against the current session without a Finder drag.
+    private func runPromiseSelfTestIfEnabled() {
+        guard ProcessInfo.processInfo.environment["OPENMTP_PROMISE_SELFTEST"] == "1",
+              !didPromiseSelfTest, connected, let session,
+              let item = allItems.first(where: { !$0.isFolder }) else { return }
+        didPromiseSelfTest = true
+        let handler = DeviceFilePromiseHandler(
+            session: session, storageID: storageID, devicePath: item.path,
+            fileName: item.name, isFolder: item.isFolder)
+        activePromiseHandlers.insert(handler)
+        handler.onFinish = { [weak self] finished in
+            self?.activePromiseHandlers.remove(finished)
+        }
+        let provider = NSFilePromiseProvider(fileType: handler.fileType, delegate: handler)
+        provider.userInfo = handler
+        let name = handler.filePromiseProvider(provider, fileNameForType: handler.fileType)
+        let destDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openmtp-promise-selftest-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        let dest = destDir.appendingPathComponent(name)
+        handler.filePromiseProvider(provider, writePromiseTo: dest) { error in
+            let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? -1
+            FileHandle.standardError.write(Data(
+                "[OpenMTPNative] PROMISE_SELFTEST name=\(name) error=\(String(describing: error)) exists=\(FileManager.default.fileExists(atPath: dest.path)) size=\(size)\n".utf8))
+        }
     }
 
     override func canAcceptDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool {

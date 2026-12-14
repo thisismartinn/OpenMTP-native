@@ -106,6 +106,9 @@ public final class MockMTPDeviceSession: MTPDeviceSession, @unchecked Sendable {
     private func makeTransferStream(kind: String, sources: [String], destination: String) -> AsyncStream<TransferEvent> {
         AsyncStream { continuation in
             let task = Task {
+                if kind == "download" {
+                    self.writeMockDownloads(sources: sources, destination: destination)
+                }
                 var sent: Int64 = 0
                 let total: Int64 = 10_000_000
                 for source in sources {
@@ -144,6 +147,33 @@ public final class MockMTPDeviceSession: MTPDeviceSession, @unchecked Sendable {
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Mock downloads materialize files under the destination directory
+    /// (mirroring Kalam's source-parent-relative mapping), so promise
+    /// handlers and download flows can be exercised without hardware.
+    private func writeMockDownloads(sources: [String], destination: String) {
+        lock.lock()
+        let snapshot = entries
+        lock.unlock()
+        let fm = FileManager.default
+        for source in sources {
+            let parent = (source as NSString).deletingLastPathComponent
+            let prefix = parent == "/" ? "/" : parent + "/"
+            for e in snapshot where e.path == source || e.path.hasPrefix(source + "/") {
+                let rel = e.path.hasPrefix(prefix) ? String(e.path.dropFirst(prefix.count)) : e.name
+                let dest = (destination as NSString).appendingPathComponent(rel)
+                if e.isFolder {
+                    try? fm.createDirectory(atPath: dest, withIntermediateDirectories: true)
+                } else {
+                    try? fm.createDirectory(
+                        atPath: (dest as NSString).deletingLastPathComponent,
+                        withIntermediateDirectories: true)
+                    let bytes = Data(repeating: 0xAB, count: Int(min(max(e.size, 0), 16_000_000)))
+                    try? bytes.write(to: URL(fileURLWithPath: dest))
+                }
+            }
         }
     }
 

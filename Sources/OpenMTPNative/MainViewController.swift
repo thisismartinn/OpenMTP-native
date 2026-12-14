@@ -71,10 +71,13 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         dismissButton.target = self
         dismissButton.action = #selector(handleDismissTransfer)
 
+        // Single-row compact bar: title + detail on one line.
         let textStack = NSStackView(views: [transferTitle, transferDetail])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 2
+        textStack.orientation = .horizontal
+        textStack.alignment = .centerY
+        textStack.spacing = 8
+        transferTitle.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        transferDetail.setContentHuggingPriority(.defaultLow, for: .horizontal)
         textStack.translatesAutoresizingMaskIntoConstraints = false
         textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
@@ -151,15 +154,27 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
 
     // MARK: Transfer bar state
 
+    private var transferDismissToken = 0
+
     private func applyTransferState(_ state: TransferUIState) {
+        transferDismissToken += 1
+        let token = transferDismissToken
         transferTitle.stringValue = state.title
         transferTitle.textColor = state.isError ? .systemRed : .labelColor
         transferDetail.stringValue = state.detail
         progressIndicator.doubleValue = Double(state.progressPercent)
         cancelButton.isHidden = !state.canCancel
         dismissButton.isHidden = state.isActive
-        barHeightConstraint?.constant = state.isVisible ? 54 : 0
+        barHeightConstraint?.constant = state.isVisible ? 36 : 0
         view.needsLayout = true
+        // Completed transfers dismiss themselves; failures stay
+        // until manually dismissed. A newer state cancels the timer.
+        if state.isVisible && !state.isActive && !state.isError {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.transferDismissToken == token else { return }
+                self.coordinator.dismiss()
+            }
+        }
     }
 
     @objc func handleCancelTransfer() { coordinator.cancelActive() }
