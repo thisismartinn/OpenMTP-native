@@ -48,6 +48,20 @@ final class KalamBridgeTests: XCTestCase {
         XCTAssertEqual(file.objectID, 99)
     }
 
+    func testWalkEntryModifiedDateParsesFractionalSeconds() throws {
+        // Kalam emits "2026-09-26T19:13:12.000Z"; the plain ISO8601
+        // formatter rejects fractional seconds (regression test).
+        let entries: [WireEntry] = try KalamWire.unwrap(
+            [WireEntry].self, fromJSON: fixture("walk"))
+        let folder = entries[0]
+        let entry = MTPEntry(id: folder.objectID, name: folder.name, path: folder.path,
+                             parentPath: folder.parentPath, isFolder: folder.isFolder,
+                             size: folder.size, dateAdded: folder.dateAdded,
+                             fileExtension: folder.fileExtension, parentID: folder.parentID)
+        XCTAssertTrue(entry.dateAdded.contains("."))
+        XCTAssertNotNil(entry.modifiedDate)
+    }
+
     func testErrorEnvelopeThrowsKalamError() throws {
         XCTAssertThrowsError(
             try KalamWire.unwrap(Bool.self, fromJSON: fixture("error"))

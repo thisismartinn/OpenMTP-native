@@ -41,6 +41,19 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     /// Set by MainViewController: enqueues a transfer with the shared coordinator.
     var transferEnqueuer: ((TransferRequest) -> Void)?
 
+    /// Turns a button into a macOS-style icon-only toolbar button
+    /// (SF Symbol + tooltip), falling back to a text label if the
+    /// symbol is unavailable on this OS version.
+    static func configureIconButton(_ button: NSButton, symbol: String, toolTip: String) {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
+            .withSymbolConfiguration(config)
+        button.imagePosition = .imageOnly
+        button.bezelStyle = .toolbar
+        button.toolTip = toolTip
+        if button.image == nil { button.title = toolTip }
+    }
+
     // MARK: Subclass hooks
 
     func makeExtraHeaderViews() -> [NSView] { [] }
@@ -67,13 +80,11 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.stringValue = paneTitle()
 
-        upButton.title = "Up"
-        upButton.bezelStyle = .rounded
+        Self.configureIconButton(upButton, symbol: "chevron.up", toolTip: "Up one folder")
         upButton.target = self
         upButton.action = #selector(handleUp)
 
-        refreshButton.title = "Refresh"
-        refreshButton.bezelStyle = .rounded
+        Self.configureIconButton(refreshButton, symbol: "arrow.clockwise", toolTip: "Refresh (⌘R)")
         refreshButton.target = self
         refreshButton.action = #selector(handleRefresh)
 
@@ -102,7 +113,7 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = tableView
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
+        scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .bezelBorder
         root.addSubview(scroll)
@@ -146,12 +157,43 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
             let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             c.title = title
             c.width = width
-            c.resizingMask = [.autoresizingMask]
             tableView.addTableColumn(c)
         }
-        column("name", "Name", 300)
-        column("size", "Size", 110)
-        column("modified", "Modified", 170)
+        // Column widths are set manually in viewDidLayout (system
+        // autoresizing styles misbehave with our programmatic layout).
+        tableView.columnAutoresizingStyle = .noColumnAutoresizing
+        column("name", "Name", 240)
+        column("size", "Size", 95)
+        column("modified", "Modified", 150)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        layoutColumns()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        layoutColumns()
+    }
+
+    private func layoutColumns() {
+        guard tableView.tableColumns.count == 3 else { return }
+        // Visible width = clip view bounds. (tableView.bounds.width is the
+        // total column content width and would feedback-loop the math.)
+        let visibleWidth = tableView.enclosingScrollView?.contentView.bounds.width
+            ?? tableView.superview?.bounds.width
+            ?? tableView.bounds.width
+        let available = visibleWidth - 16 // vertical scroller allowance
+        guard available > 200 else { return }
+        let nameWidth = max(140, available - 95 - 150)
+        if abs(tableView.tableColumns[0].width - nameWidth) > 1 {
+            tableView.tableColumns[0].width = nameWidth
+        }
+        if ProcessInfo.processInfo.environment["OPENMTP_DEBUG"] == "1" {
+            FileHandle.standardError.write(Data(
+                "[OpenMTPNative/layout] \(paneTitle()) visible=\(Int(visibleWidth)) name=\(Int(nameWidth))\n".utf8))
+        }
     }
 
     // MARK: Table state helpers
@@ -162,6 +204,7 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     func refreshTable(status: String? = nil) {
         tableView.reloadData()
+        layoutColumns()
         statusLabel.stringValue = status ?? defaultStatusText()
         selectionChanged()
     }

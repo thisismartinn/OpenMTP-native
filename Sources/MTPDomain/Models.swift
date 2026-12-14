@@ -87,7 +87,12 @@ public struct MTPEntry: Sendable, Equatable, Identifiable {
     }
 
     public var modifiedDate: Date? {
-        ISO8601DateFormatter().date(from: dateAdded)
+        // Kalam emits fractional seconds ("2026-09-26T19:13:12.000Z"), which
+        // the default ISO8601 formatter options reject.
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: dateAdded) { return date }
+        return ISO8601DateFormatter().date(from: dateAdded)
     }
 }
 

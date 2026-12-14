@@ -13,16 +13,16 @@ final class LocalPaneViewController: BrowserPaneViewController {
     /// of files dragged from the device pane.
     var deviceSessionProvider: (() -> (session: MTPDeviceSession, storageID: UInt32)?)?
 
-    private let sendButton = NSButton(title: "Send to Device →", target: nil, action: nil)
+    private let sendButton = NSButton()
 
     override func paneTitle() -> String { "This Mac" }
 
     override func makeExtraHeaderViews() -> [NSView] {
-        sendButton.bezelStyle = .rounded
+        Self.configureIconButton(sendButton, symbol: "square.and.arrow.up",
+                            toolTip: "Send to Device")
         sendButton.target = self
         sendButton.action = #selector(handleSendToDevice)
         sendButton.isEnabled = false
-        sendButton.toolTip = "Upload selected files to the Android device's current folder"
         return [sendButton]
     }
 
@@ -45,7 +45,7 @@ final class LocalPaneViewController: BrowserPaneViewController {
             let urls = (try? FileManager.default.contentsOfDirectory(
                 at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
             let formatter = DateFormatter()
-            formatter.dateStyle = .medium
+            formatter.dateStyle = .short
             formatter.timeStyle = .short
             var loaded: [PaneItem] = []
             for u in urls {

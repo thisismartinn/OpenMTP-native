@@ -17,13 +17,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentViewController = main
         window.title = "OpenMTP Native"
         window.minSize = NSSize(width: 760, height: 420)
+        // Setting contentViewController can resize the window to the
+        // controller's fitting size; explicitly restore the intended frame.
+        window.setFrame(NSRect(x: 0, y: 0, width: 1150, height: 680), display: true)
         window.center()
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         self.window = window
 
         let toolbar = NSToolbar(identifier: "OpenMTPToolbar")
         toolbar.delegate = main
-        toolbar.displayMode = .iconAndLabel
+        toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
         window.toolbarStyle = .unified

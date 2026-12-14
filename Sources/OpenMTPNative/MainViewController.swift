@@ -14,9 +14,10 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private let transferTitle = NSTextField(labelWithString: "")
     private let transferDetail = NSTextField(labelWithString: "")
     private let progressIndicator = NSProgressIndicator()
-    private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-    private let dismissButton = NSButton(title: "✕", target: nil, action: nil)
+    private let cancelButton = NSButton()
+    private let dismissButton = NSButton()
     private var barHeightConstraint: NSLayoutConstraint?
+    private var didSetInitialDivider = false
 
     private static let connectItemID = NSToolbarItem.Identifier("connect")
     private static let refreshItemID = NSToolbarItem.Identifier("refreshAll")
@@ -62,13 +63,14 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         progressIndicator.maxValue = 100
         progressIndicator.controlSize = .small
 
-        cancelButton.bezelStyle = .rounded
+        BrowserPaneViewController.configureIconButton(
+            cancelButton, symbol: "xmark", toolTip: "Cancel transfer")
         cancelButton.target = self
         cancelButton.action = #selector(handleCancelTransfer)
-        dismissButton.bezelStyle = .rounded
+        BrowserPaneViewController.configureIconButton(
+            dismissButton, symbol: "xmark", toolTip: "Hide transfer bar")
         dismissButton.target = self
         dismissButton.action = #selector(handleDismissTransfer)
-        dismissButton.toolTip = "Hide"
 
         let textStack = NSStackView(views: [transferTitle, transferDetail])
         textStack.orientation = .vertical
@@ -107,10 +109,21 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         wirePanes()
     }
 
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        setInitialDividerIfNeeded()
+    }
+
     override func viewDidAppear() {
         super.viewDidAppear()
+        setInitialDividerIfNeeded()
+    }
+
+    private func setInitialDividerIfNeeded() {
+        guard !didSetInitialDivider else { return }
         let split = splitController.splitView
-        guard split.subviews.count == 2 else { return }
+        guard split.bounds.width > 100, split.subviews.count == 2 else { return }
+        didSetInitialDivider = true
         split.setPosition(split.bounds.width / 2, ofDividerAt: 0)
     }
 

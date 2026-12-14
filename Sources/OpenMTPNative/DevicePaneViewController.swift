@@ -18,9 +18,9 @@ final class DevicePaneViewController: BrowserPaneViewController {
 
     private let usbWatcher = USBDeviceWatcher()
 
-    private let connectButton = NSButton(title: "Connect", target: nil, action: nil)
+    private let connectButton = NSButton()
     private let storagePopup = NSPopUpButton()
-    private let downloadButton = NSButton(title: "← Download", target: nil, action: nil)
+    private let downloadButton = NSButton()
 
     /// Set by MainViewController: local folder downloads land in.
     var localDownloadDirectoryProvider: (() -> String)?
@@ -44,17 +44,17 @@ final class DevicePaneViewController: BrowserPaneViewController {
     override func paneTitle() -> String { "Android Device" }
 
     override func makeExtraHeaderViews() -> [NSView] {
-        connectButton.bezelStyle = .rounded
+        Self.configureIconButton(connectButton, symbol: "link", toolTip: "Connect device")
         connectButton.target = self
         connectButton.action = #selector(handleConnect)
         storagePopup.target = self
         storagePopup.action = #selector(storageChanged)
         storagePopup.isHidden = true
-        downloadButton.bezelStyle = .rounded
+        Self.configureIconButton(downloadButton, symbol: "square.and.arrow.down",
+                            toolTip: "Download to This Mac")
         downloadButton.target = self
         downloadButton.action = #selector(handleDownload)
         downloadButton.isEnabled = false
-        downloadButton.toolTip = "Download selected files to this Mac's current folder (left pane)"
         return [storagePopup, downloadButton, connectButton]
     }
 
@@ -101,7 +101,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
         titleLabel.stringValue = "Android Device"
         storagePopup.removeAllItems()
         storagePopup.isHidden = true
-        connectButton.title = "Connect"
+        connectButton.toolTip = "Connect device"
         refreshTable(status: "Device disconnected.")
     }
 
@@ -142,7 +142,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
                     self.storagePopup.removeAllItems()
                     for s in storages { self.storagePopup.addItem(withTitle: s.displayName) }
                     self.storagePopup.isHidden = storages.count < 2
-                    self.connectButton.title = "Reconnect"
+                    self.connectButton.toolTip = "Reconnect device"
                 }
                 try await self.walk(to: "/")
             } catch {
@@ -160,7 +160,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
         guard let session else { return }
         let entries = try await session.walk(storageID: storageID, path: path, skipHidden: true)
         let formatter = DateFormatter()
-        formatter.dateStyle = .medium
+        formatter.dateStyle = .short
         formatter.timeStyle = .short
         let loaded = entries.map { e -> PaneItem in
             let modified = e.modifiedDate.map { formatter.string(from: $0) } ?? ""
