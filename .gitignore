@@ -1,0 +1,15 @@
+# Local reference clone of upstream OpenMTP (not part of this project)
+upstream/
+
+# Build artifacts
+.build/
+.kalam-build/
+.swiftpm/
+Vendor/lib/
+*.dylib
+
+# Xcode / misc
+*.xcodeproj/xcuserdata/
+.swiftpm
+Package.resolved
+.DS_Store
