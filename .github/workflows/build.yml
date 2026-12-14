@@ -1,13 +1,29 @@
 name: Build
 
 on:
+  # Build on main only: tags point at commits already built on main, so
+  # tag-triggered runs are duplicates that only compete for scarce
+  # macOS runner capacity.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
+# Cancel superseded runs for the same ref instead of letting them
+# occupy the macOS runner queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-latest
+    # Pin the stable macos-26 pool instead of macos-latest: latest now
+    # resolves to the newest, capacity-constrained runner image and
+    # jobs expire in queue ("job was not acquired by Runner") after
+    # 15 minutes without executing a step. macos-26 is also the
+    # platform our seg5 (Tahoe) Kalam dylib targets.
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
