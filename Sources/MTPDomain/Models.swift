@@ -100,6 +100,8 @@ public struct FileExistence: Sendable, Equatable {
 public struct TransferSize: Sendable, Equatable {
     public var total: Int64
     public var sent: Int64
+    /// Percentage complete on a **0–100 scale** (Kalam's `Percent()` returns
+    /// `(sent/total)*100`). Divide by 100 for `NSProgress` fractionCompleted.
     public var progress: Float
     public init(total: Int64, sent: Int64, progress: Float) {
         self.total = total; self.sent = sent; self.progress = progress

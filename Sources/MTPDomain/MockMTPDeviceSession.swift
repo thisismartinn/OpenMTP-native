@@ -116,9 +116,9 @@ public final class MockMTPDeviceSession: MTPDeviceSession, @unchecked Sendable {
                         continuation.yield(.progress(TransferProgress(
                             fullPath: name, name: name, elapsedTime: 0, speed: 42.0,
                             totalFiles: Int64(sources.count), totalDirectories: 0,
-                            filesSent: step == 3 ? 1 : 0, filesSentProgress: Float(step) / 3,
-                            activeFileSize: TransferSize(total: total, sent: sent, progress: Float(step) / 3),
-                            bulkFileSize: TransferSize(total: total, sent: sent, progress: Float(step) / 3),
+                            filesSent: step == 3 ? 1 : 0, filesSentProgress: Float(step) / 3 * 100,
+                            activeFileSize: TransferSize(total: total, sent: sent, progress: Float(step) / 3 * 100),
+                            bulkFileSize: TransferSize(total: total, sent: sent, progress: Float(step) / 3 * 100),
                             status: step == 3 ? "Completed" : "InProgress")))
                         try? await Task.sleep(nanoseconds: 30_000_000)
                         if Task.isCancelled { break }
