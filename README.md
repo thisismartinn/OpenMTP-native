@@ -23,14 +23,17 @@ lightweight, fast, and simple where the original uses Electron.
       via `Scripts/kalam-probe.c`: Initialize → FetchStorages → Walk("/") → Dispose
 - [x] Phase 2 — Swift ↔ Kalam FFI bridge (`async`/`await` over C callbacks);
       `kalam-swift-probe` CLI and 10 unit tests pass against real-device JSON fixtures
-- [x] Phase 3 — AppKit shell: split-pane browser (local ↔ device);
+- [x] Phase 3 — AppKit shell: device browser pane (simplified to a
+      single pane later — no local-disk browser; uploads via file
+      picker/Finder drag, downloads to a chosen folder);
       verified launching in both mock mode and real-device mode
       (`OPENMTP_USE_REAL_DEVICE=1`, Nothing A069P root listing = 16 entries)
 - [x] Phase 4 — Real device support: USB hotplug auto-connect via IOKit
       matching notifications (Android vendor-ID filtered), storage picker
 - [x] Phase 5 — Transfers in the UI: transfer bar with progress/speed and
-      queue (`TransferCoordinator`), drag & drop both ways between panes
-      and Finder→device uploads, Send/Download buttons, context menus,
+      queue (`TransferCoordinator`), upload file picker + Finder
+      drag-and-drop, Download button + download-folder picker,
+      context menus,
       file operations (new folder / rename / delete) and keyboard
       shortcuts (⌘N ⌘D ⌘R ⌫ ⌘C ⌘V, ⌘A)
 - [x] Phase 6 — Packaging: `package-app.sh` builds an ad-hoc-signed
@@ -43,14 +46,14 @@ OpenMTP (Electron) ships a full Chromium + Node runtime. This rewrite aims
 for the opposite end of the trade-off:
 
 - No Electron, no JavaScript runtime, no third-party Swift dependencies
-- Pure AppKit (`NSSplitView` + `NSTableView` panes), `async`/`await` throughout
+- Pure AppKit (single `NSTableView` device browser + transfer bar), `async`/`await` throughout
 - Targets: <15 MB app bundle (excl. the Kalam dylib), <50 MB idle RAM, <1 s launch
 
 ## Architecture
 
 ```
 ┌──────────────────────── Swift + AppKit (this repo) ────────────────────────┐
-│  OpenMTPNative app   Split-pane browsers, drag & drop, transfers, menus   │
+│  OpenMTPNative app   Device browser, upload/download, transfers, menus  │
 │  KalamBridge         C callbacks → async/await, JSON Codable models        │
 │  MTP domain          MTPDeviceSession protocol (Kalam + Mock impls)        │
 └───────────────────────────────┬────────────────────────────────────────────┘
@@ -115,23 +118,27 @@ phone's USB mode to **File Transfer / MTP** and unlock it before connecting.
 `Vendor/lib/arm64/kalam-seg5.dylib` relative to the working directory /
 executable, then app-bundle `Contents/Frameworks/`).
 
+The window is a single device browser — no local-disk pane. Header icon
+buttons (left to right): **Upload** (file picker, or drag files in from
+Finder / ⌘V after copying in Finder), **Download** (saves the selection
+to the download folder), **Folder** (choose download folder, default
+`~/Downloads`, remembered), **Connect**, **Up**, **Refresh**.
 Transfers run through a bottom progress bar (one at a time, queued;
 Cancel stops UI updates — Kalam has no cancel API, so a device-side
-transfer may still finish in the background). Drag files between the
-panes, or from Finder onto the device pane; use **Send to Device** /
-**Download** buttons or ⌘C/⌘V across panes for explicit transfers.
-Dragging device files *out* to Finder isn't supported yet (needs
-`NSFilePromiseReceiver`); download to the local pane instead.
+transfer may still finish in the background). Dragging device files
+*out* to Finder isn't supported yet (needs `NSFilePromiseReceiver`);
+use Download instead.
 
-Keyboard shortcuts (active pane): ⌘N new folder · ⌘D rename · ⌫ delete
-(local: to Trash, device: permanent, with confirmation) · ⌘R refresh ·
-⌘C copy selection · ⌘V paste to this pane · ⌘A select all.
+Keyboard shortcuts: ⌘N new folder · ⌘D rename · ⌫ delete (permanent,
+with confirmation) · ⌘R refresh · ⌘V uploads files copied in Finder ·
+⌘A select all.
 
 ## Using it (once built)
 
 1. Connect an Android device by USB.
 2. On the phone, set USB mode to **File Transfer / MTP** (not "charging only").
-3. Browse internal storage / SD card, drag files either way.
+3. Browse internal storage / SD card; click ⬆ to upload, select files
+   and click ⬇ to download them to your download folder.
 
 ## License
 

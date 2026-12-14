@@ -21,9 +21,17 @@ final class DevicePaneViewController: BrowserPaneViewController {
     private let connectButton = NSButton()
     private let storagePopup = NSPopUpButton()
     private let downloadButton = NSButton()
+    private let uploadButton = NSButton()
+    private let folderButton = NSButton()
 
-    /// Set by MainViewController: local folder downloads land in.
-    var localDownloadDirectoryProvider: (() -> String)?
+    /// Where downloads land. Defaults to ~/Downloads (persisted).
+    private(set) var downloadDirectory: URL = {
+        if let saved = UserDefaults.standard.string(forKey: "OpenMTPNative.downloadFolder"),
+           FileManager.default.fileExists(atPath: saved) {
+            return URL(fileURLWithPath: saved)
+        }
+        return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+    }()
 
     // Read by MainViewController to wire local-pane uploads / device downloads.
     var transferSession: MTPDeviceSession? { connected ? session : nil }
@@ -50,12 +58,20 @@ final class DevicePaneViewController: BrowserPaneViewController {
         storagePopup.target = self
         storagePopup.action = #selector(storageChanged)
         storagePopup.isHidden = true
+        Self.configureIconButton(uploadButton, symbol: "square.and.arrow.up",
+                            toolTip: "Upload files from this Mac…")
+        uploadButton.target = self
+        uploadButton.action = #selector(handleUploadPanel)
         Self.configureIconButton(downloadButton, symbol: "square.and.arrow.down",
-                            toolTip: "Download to This Mac")
+                            toolTip: "Download to this Mac")
         downloadButton.target = self
         downloadButton.action = #selector(handleDownload)
         downloadButton.isEnabled = false
-        return [storagePopup, downloadButton, connectButton]
+        Self.configureIconButton(folderButton, symbol: "folder",
+                            toolTip: "Download folder: \(downloadDirectory.path) — click to change")
+        folderButton.target = self
+        folderButton.action = #selector(handleChooseDownloadFolder)
+        return [storagePopup, uploadButton, downloadButton, folderButton, connectButton]
     }
 
     override func viewDidLoad() {
@@ -218,6 +234,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
 
     override func selectionChanged() {
         downloadButton.isEnabled = connected && !selectedItems.isEmpty
+        uploadButton.isEnabled = connected
     }
 
     override func refreshTable(status: String? = nil) {
@@ -231,12 +248,52 @@ final class DevicePaneViewController: BrowserPaneViewController {
     @objc func handleDownload() {
         let paths = selectedItems.map(\.path)
         guard connected, let session, !paths.isEmpty else { return }
-        let destination = localDownloadDirectoryProvider?() ?? NSHomeDirectory()
+        let destination = downloadDirectory.path
         let label = paths.count == 1 ? (paths[0] as NSString).lastPathComponent : "\(paths.count) items"
         transferEnqueuer?(TransferRequest(
             kind: .download, label: label, session: session, storageID: storageID,
             sources: paths, destination: destination))
-        showStatus("Downloading \(label)…")
+        showStatus("Downloading \(label) to \(downloadDirectory.path)…")
+    }
+
+    // MARK: Upload via file picker & download-folder picker
+
+    @objc func handleUploadPanel() {
+        guard connected, let session, let window = view.window else {
+            showStatus("Device not connected.", isError: true)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Upload"
+        panel.message = "Choose files or folders to upload to \(currentPath) on \(titleLabel.stringValue)."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK else { return }
+            let urls = panel.urls
+            guard !urls.isEmpty else { return }
+            self.enqueueUpload(session: session, localURLs: urls, into: self.currentPath)
+        }
+    }
+
+    @objc func handleChooseDownloadFolder() {
+        guard let window = view.window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.directoryURL = downloadDirectory
+        panel.message = "Downloaded files will be saved in this folder."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            self.downloadDirectory = url
+            UserDefaults.standard.set(url.path, forKey: "OpenMTPNative.downloadFolder")
+            Self.configureIconButton(self.folderButton, symbol: "folder",
+                toolTip: "Download folder: \(url.path) — click to change")
+            self.showStatus("Download folder: \(url.path)")
+        }
     }
 
     // MARK: File operations
@@ -299,7 +356,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
             pb.clearContents()
             pb.setData(payload, forType: .deviceFiles)
         }
-        showStatus("Copied \(paths.count) item\(paths.count == 1 ? "" : "s") — ⌘V in the local pane downloads them.")
+        showStatus("Copied \(paths.count) item\(paths.count == 1 ? "" : "s") — use Download (⬇) to save them to this Mac.")
     }
 
     override func pasteStaged() {
@@ -315,7 +372,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
                 forClasses: [NSURL.self], options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         }
         guard !localURLs.isEmpty else {
-            showStatus("Nothing to paste here — copy files in Finder or ⌘C in the local pane first.")
+            showStatus("Nothing to paste here — copy files in Finder first, then ⌘V here to upload.")
             return
         }
         enqueueUpload(session: session, localURLs: localURLs, into: currentPath)
@@ -347,8 +404,8 @@ final class DevicePaneViewController: BrowserPaneViewController {
     }
 
     override func canAcceptDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool {
-        // Accept Finder/local file URLs only. Device→device drags are not
-        // supported (the custom payload type is handled by the local pane).
+        // Accept Finder file URLs only. Dragging device files out to Finder
+        // needs NSFilePromiseReceiver (deferred) — use Download instead.
         connected && !draggedFileURLs(info).isEmpty
     }
 

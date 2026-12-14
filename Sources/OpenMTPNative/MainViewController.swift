@@ -1,12 +1,11 @@
 import AppKit
 import MTPDomain
 
-/// Main window content: split browser (local left ↔ device right) on top,
-/// transfer progress bar at the bottom. Owns the shared
-/// `TransferCoordinator` and wires the panes to it.
+/// Main window content: one device browser pane on top, transfer progress
+/// bar at the bottom. (The local-disk pane was removed for simplicity —
+/// uploads use a file picker or Finder drag-and-drop, downloads land in
+/// a chosen folder; see DevicePaneViewController.)
 final class MainViewController: NSViewController, NSToolbarDelegate {
-    private let splitController = NSSplitViewController()
-    private let localPane = LocalPaneViewController()
     private let devicePane = DevicePaneViewController()
     private let coordinator = TransferCoordinator()
 
@@ -17,7 +16,6 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private let cancelButton = NSButton()
     private let dismissButton = NSButton()
     private var barHeightConstraint: NSLayoutConstraint?
-    private var didSetInitialDivider = false
 
     private static let connectItemID = NSToolbarItem.Identifier("connect")
     private static let refreshItemID = NSToolbarItem.Identifier("refreshAll")
@@ -27,19 +25,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         root.translatesAutoresizingMaskIntoConstraints = false
         view = root
 
-        // --- Split browser ---
-        addChild(splitController)
-        addChild(localPane)
+        // --- Device browser (full width) ---
         addChild(devicePane)
-        let left = NSSplitViewItem(viewController: localPane)
-        left.minimumThickness = 300
-        let right = NSSplitViewItem(viewController: devicePane)
-        right.minimumThickness = 300
-        splitController.splitViewItems = [left, right]
-        splitController.splitView.dividerStyle = .thin
-        let splitView = splitController.view
-        splitView.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(splitView)
+        let paneView = devicePane.view
+        paneView.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(paneView)
 
         // --- Transfer bar ---
         let bar = NSView()
@@ -91,10 +81,10 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         let height = bar.heightAnchor.constraint(equalToConstant: 0)
         barHeightConstraint = height
         NSLayoutConstraint.activate([
-            splitView.topAnchor.constraint(equalTo: root.topAnchor),
-            splitView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            splitView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            splitView.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            paneView.topAnchor.constraint(equalTo: root.topAnchor),
+            paneView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            paneView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            paneView.bottomAnchor.constraint(equalTo: bar.topAnchor),
 
             bar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -106,61 +96,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             row.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
         ])
 
-        wirePanes()
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        setInitialDividerIfNeeded()
-    }
-
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        setInitialDividerIfNeeded()
-    }
-
-    private func setInitialDividerIfNeeded() {
-        guard !didSetInitialDivider else { return }
-        let split = splitController.splitView
-        guard split.bounds.width > 100, split.subviews.count == 2 else { return }
-        didSetInitialDivider = true
-        split.setPosition(split.bounds.width / 2, ofDividerAt: 0)
-    }
-
-    private func wirePanes() {
         coordinator.onStateChange = { [weak self] state in
             self?.applyTransferState(state)
         }
-
-        let enqueue: (TransferRequest) -> Void = { [weak self] request in
+        devicePane.transferEnqueuer = { [weak self] request in
             self?.coordinator.enqueue(request)
-        }
-        localPane.transferEnqueuer = enqueue
-        devicePane.transferEnqueuer = enqueue
-
-        localPane.sendToDeviceHandler = { [weak self] urls in
-            guard let self, let session = self.devicePane.transferSession else { return false }
-            enqueue(TransferRequest(
-                kind: .upload,
-                label: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) items",
-                session: session,
-                storageID: self.devicePane.transferStorageID,
-                sources: urls.map(\.path),
-                destination: self.devicePane.currentDevicePath) { [weak self] success in
-                    if success {
-                        DispatchQueue.main.async { self?.devicePane.reload() }
-                    }
-                })
-            return true
-        }
-
-        localPane.deviceSessionProvider = { [weak self] in
-            guard let self, let session = self.devicePane.transferSession else { return nil }
-            return (session, self.devicePane.transferStorageID)
-        }
-
-        devicePane.localDownloadDirectoryProvider = { [weak self] in
-            self?.localPane.currentURL.path ?? NSHomeDirectory()
         }
     }
 
@@ -183,10 +123,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     // MARK: Toolbar actions
 
     @objc func toolbarConnectDevice() { devicePane.connect(force: true) }
-    @objc func toolbarRefreshAll() {
-        localPane.reload()
-        devicePane.reload()
-    }
+    @objc func toolbarRefreshAll() { devicePane.reload() }
 
     // MARK: NSToolbarDelegate
 
@@ -213,7 +150,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Refresh"
             item.paletteLabel = "Refresh"
-            item.toolTip = "Refresh both panes"
+            item.toolTip = "Refresh the device pane"
             item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh")
             item.target = self
             item.action = #selector(toolbarRefreshAll)
