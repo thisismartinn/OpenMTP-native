@@ -345,6 +345,12 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     private func updateEmptyState() {
         guard let emptyView, let emptyTitle, let emptyMessage, let emptyConnectButton,
               let contentScrollView else { return }
+        // Pane title duplicates the window title and the path field is
+        // meaningless without a device: hide both while disconnected.
+        // The status line repeats the empty-state message: hide it too
+        // whenever the empty view is showing.
+        titleLabel.isHidden = !connected
+        pathField.isHidden = !connected
         if !connected && !isBusy {
             emptyIcon?.image = NSImage(systemSymbolName: "iphone.slash", accessibilityDescription: nil)
             emptyTitle.stringValue = "No device connected"
@@ -366,6 +372,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
             emptyView.isHidden = true
             contentScrollView.isHidden = false
         }
+        statusLabel.isHidden = !emptyView.isHidden
     }
 
     override func reload() {
