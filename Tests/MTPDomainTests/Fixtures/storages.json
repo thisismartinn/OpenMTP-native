@@ -1,0 +1,19 @@
+{
+ "errorType": "",
+ "error": "",
+ "data": [
+  {
+   "Sid": 65537,
+   "Info": {
+    "StorageType": 3,
+    "FilesystemType": 2,
+    "AccessCapability": 0,
+    "MaxCapability": 241151193088,
+    "FreeSpaceInBytes": 155814060032,
+    "FreeSpaceInImages": 1073741824,
+    "StorageDescription": "Internal shared storage",
+    "VolumeLabel": ""
+   }
+  }
+ ]
+}

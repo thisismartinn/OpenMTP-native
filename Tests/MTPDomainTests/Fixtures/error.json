@@ -1,0 +1,5 @@
+{
+ "errorType": "ErrorFileNotFound",
+ "error": "file not found: /nope",
+ "data": null
+}

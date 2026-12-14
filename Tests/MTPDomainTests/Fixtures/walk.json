@@ -1,0 +1,39 @@
+{
+ "errorType": "",
+ "error": "",
+ "data": [
+  {
+   "size": 0,
+   "isFolder": true,
+   "dateAdded": "2026-09-26T19:13:12.000Z",
+   "name": "Pictures",
+   "path": "/Pictures",
+   "parentPath": "/",
+   "extension": "",
+   "parentId": 0,
+   "objectId": 7
+  },
+  {
+   "size": 0,
+   "isFolder": true,
+   "dateAdded": "2026-04-24T13:47:51.000Z",
+   "name": "Audiobooks",
+   "path": "/Audiobooks",
+   "parentPath": "/",
+   "extension": "",
+   "parentId": 0,
+   "objectId": 12
+  },
+  {
+   "size": 4200000,
+   "isFolder": false,
+   "dateAdded": "2026-12-14T10:00:00.000Z",
+   "name": "IMG_0001.jpg",
+   "path": "/IMG_0001.jpg",
+   "parentPath": "/",
+   "extension": "jpg",
+   "parentId": 0,
+   "objectId": 99
+  }
+ ]
+}
