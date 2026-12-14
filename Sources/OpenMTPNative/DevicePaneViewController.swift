@@ -33,6 +33,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     private var emptyMessage: NSTextField?
     private var emptyConnectButton: NSButton?
     private var isBusy = false
+    private var didInitialFocusRedirect = false
 
     /// Where downloads land. Defaults to ~/Downloads (persisted).
     private(set) var downloadDirectory: URL = {
@@ -102,6 +103,17 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
             : "Mock device (OPENMTP_USE_MOCK_DEVICE=1) — press Connect."
         view.window?.title = "Android Device"
         setupEmptyState()
+        // Initial first-responder is assigned when the window becomes key
+        // (after viewDidAppear): redirect once from search to the table.
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.didInitialFocusRedirect else { return }
+            self.didInitialFocusRedirect = true
+            if self.view.window?.firstResponder === self.searchField {
+                self.view.window?.makeFirstResponder(self.tableView)
+            }
+        }
         connect()
 
         if useRealDevice {

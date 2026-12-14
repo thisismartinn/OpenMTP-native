@@ -133,10 +133,10 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        // Plain adjacent items with system-uniform spacing. (A
-        // .flexibleSpace or .space here renders as an irregular extra
-        // gap in the unified toolbar; grouping is by adjacency only.)
-        // Search trails last, Finder-style.
+        // Adjacent items: each action is a fixed-width (44pt) custom
+        // view item, so center-to-center spacing is uniform and wide.
+        // (System image items + .space/flexibleSpace separators render
+        // cramped or uneven in the unified toolbar.) Search trails last.
         [Self.upItemID, Self.uploadItemID, Self.downloadItemID,
          Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.searchItemID]
     }
@@ -162,22 +162,15 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         switch itemIdentifier {
         case Self.connectItemID:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Connect Device"
-            item.paletteLabel = "Connect Device"
-            item.toolTip = "Connect to the Android device (mock only if OPENMTP_USE_MOCK_DEVICE=1)"
-            item.image = Self.toolbarSymbol("iphone", "Connect Device")
-            item.target = self
-            item.action = #selector(toolbarConnectDevice)
-            return item
+            return makeToolbarItem(itemIdentifier, label: "Connect Device",
+                                   symbol: "iphone",
+                                   toolTip: "Connect to the Android device (mock only if OPENMTP_USE_MOCK_DEVICE=1)",
+                                   target: self, action: #selector(toolbarConnectDevice))
         case Self.refreshItemID:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Refresh"
-            item.paletteLabel = "Refresh"
-            item.toolTip = "Refresh the device pane"
-            item.image = Self.toolbarSymbol("arrow.clockwise", "Refresh")
-            item.target = self
-            item.action = #selector(toolbarRefreshAll)
-            return item
+            return makeToolbarItem(itemIdentifier, label: "Refresh",
+                                   symbol: "arrow.clockwise",
+                                   toolTip: "Refresh the device pane",
+                                   target: self, action: #selector(toolbarRefreshAll))
         case Self.uploadItemID:
             return makeToolbarItem(itemIdentifier, label: "Upload",
                                    symbol: "square.and.arrow.up",
@@ -211,15 +204,18 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             let field = devicePane.makeSearchField()
             field.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(field)
+            // 16pt leading inset: separates search from the preceding
+            // item by roughly the same edge gap as between icon items
+            // (bare adjacent placement looked crowded against Refresh).
             NSLayoutConstraint.activate([
-                field.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                field.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
                 field.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                 field.centerYAnchor.constraint(equalTo: container.centerYAnchor),
                 field.heightAnchor.constraint(equalToConstant: 28),
-                container.widthAnchor.constraint(greaterThanOrEqualToConstant: 230),
+                container.widthAnchor.constraint(greaterThanOrEqualToConstant: 246),
             ])
             item.view = container
-            item.minSize = NSSize(width: 230, height: 28)
+            item.minSize = NSSize(width: 246, height: 28)
             return item
         case .space:
             return NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -240,9 +236,30 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         item.label = label
         item.paletteLabel = label
         item.toolTip = toolTip
-        item.image = Self.toolbarSymbol(symbol, label)
-        item.target = target
-        item.action = action
+        // Fixed-width custom view: a borderless symbol button centered
+        // in a 44x28 container gives uniform, generous spacing that
+        // system image items + separators don't provide reliably.
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        let button = NSButton()
+        button.image = Self.toolbarSymbol(symbol, label)
+        button.imagePosition = .imageOnly
+        button.isBordered = false
+        button.toolTip = toolTip
+        button.setAccessibilityLabel(label)
+        button.target = target
+        button.action = action
+        button.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(button)
+        NSLayoutConstraint.activate([
+            container.widthAnchor.constraint(equalToConstant: 44),
+            container.heightAnchor.constraint(equalToConstant: 28),
+            button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        ])
+        item.view = container
+        item.minSize = NSSize(width: 44, height: 28)
+        item.maxSize = NSSize(width: 44, height: 28)
         return item
     }
 }
