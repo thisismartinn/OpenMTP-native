@@ -1,0 +1,39 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Go 1.27 (required for macOS 26/27-loadable kalam-seg5.dylib)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+
+      - name: Install pkg-config
+        run: brew install pkg-config
+
+      - name: Build Kalam kernel
+        run: ./Scripts/build-kalam.sh
+
+      - name: Run tests
+        run: swift test
+
+      - name: Package app (ad-hoc signed)
+        run: SKIP_DMG=1 ./Scripts/package-app.sh
+
+      - name: Smoke-test packaged dylib loads
+        run: |
+          otool -L build/OpenMTPNative.app/Contents/Frameworks/kalam-seg5.dylib
+          codesign --verify --deep --strict build/OpenMTPNative.app && echo "SIGNATURE_OK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenMTPNative-app
+          path: build/OpenMTPNative.app

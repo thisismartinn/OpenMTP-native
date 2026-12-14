@@ -45,7 +45,7 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     /// (SF Symbol + tooltip), falling back to a text label if the
     /// symbol is unavailable on this OS version.
     static func configureIconButton(_ button: NSButton, symbol: String, toolTip: String) {
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
             .withSymbolConfiguration(config)
         button.imagePosition = .imageOnly

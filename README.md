@@ -1,5 +1,7 @@
 # OpenMTP-native
 
+[![Build](https://github.com/thisismartinn/OpenMTP-native/actions/workflows/build.yml/badge.svg)](https://github.com/thisismartinn/OpenMTP-native/actions/workflows/build.yml)
+
 A lightweight, native **Swift + AppKit** Android (MTP) file-transfer app for
 macOS — a from-scratch native re-implementation inspired by
 [OpenMTP](https://github.com/ganeshrvel/openmtp), with the goal of being
@@ -13,7 +15,7 @@ lightweight, fast, and simple where the original uses Electron.
 
 ## Status
 
-🚧 **In development — Phases 0–5 of 6 complete**
+🚧 **In development — all phases (0–6) complete; hardening continues**
 
 - [x] Phase 0 — Repo created, upstream cloned locally as reference
 - [x] Phase 1 — Kalam kernel builds and `dlopen`s on macOS 27 (arm64);
@@ -31,7 +33,9 @@ lightweight, fast, and simple where the original uses Electron.
       and Finder→device uploads, Send/Download buttons, context menus,
       file operations (new folder / rename / delete) and keyboard
       shortcuts (⌘N ⌘D ⌘R ⌫ ⌘C ⌘V, ⌘A)
-- [ ] Phase 6 — Packaging: signed `.app`/`.dmg`, CI, docs
+- [x] Phase 6 — Packaging: `package-app.sh` builds an ad-hoc-signed
+      `.app` (dylibs in `Contents/Frameworks`, generated icon) + `.dmg`;
+      GitHub Actions CI builds Kalam, runs tests, and packages the app
 
 ## Why native?
 
@@ -76,6 +80,18 @@ Verified on macOS 27.3 / Apple Silicon: the dylib `dlopen`s cleanly and
 exports all 11 FFI symbols. Built artifacts under `Vendor/lib/` are
 git-ignored; the Go source they are built from is vendored in
 `Vendor/kalam-src/` with provenance (see [NOTICE.md](NOTICE.md)).
+
+## Packaging (`.app` / `.dmg`)
+
+```sh
+./Scripts/package-app.sh    # -> build/OpenMTPNative.app + build/OpenMTPNative-0.1.0.dmg
+open build/OpenMTPNative.app
+```
+
+The bundle is ad-hoc signed (no paid Apple Developer ID needed for personal
+use; right-click → Open on first launch if Gatekeeper asks). Set
+`SIGN_IDENTITY="Developer ID Application: …"` to sign with a real identity
+(hardened runtime is then enabled). Total app size is ~4.4 MB.
 
 ## Building & running the app
 

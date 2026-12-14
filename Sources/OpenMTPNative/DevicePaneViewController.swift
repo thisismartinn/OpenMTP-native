@@ -115,8 +115,9 @@ final class DevicePaneViewController: BrowserPaneViewController {
     @objc func handleConnect() { connect(force: true) }
 
     func connect(force: Bool = false) {
-        guard !connectInFlight else { return }
-        if connected && !force { return }
+        debugLog("connect() called force=\(force) connected=\(connected) inFlight=\(connectInFlight)")
+        guard !connectInFlight else { debugLog("connect() ignored: in flight"); return }
+        if connected && !force { debugLog("connect() ignored: already connected"); return }
         connectInFlight = true
         Task { [weak self] in
             guard let self else { return }
