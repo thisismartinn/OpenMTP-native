@@ -121,12 +121,15 @@ phone's USB mode to **File Transfer / MTP** and unlock it before connecting.
 `Vendor/lib/arm64/kalam-seg5.dylib` relative to the working directory /
 executable, then app-bundle `Contents/Frameworks/`).
 
-The window is a single device browser — no local-disk pane. Actions live
-in the window toolbar (borderless symbols, customizable, and every one
-also in the File menu): **Up**, **Upload** (file picker, or drag files
-in from Finder / ⌘V after copying in Finder), **Download** (selection
-to the download folder), **Folder** (choose download folder, default
-`~/Downloads`, remembered), **Connect**, **Refresh**. The header holds
+The window is a single device browser — no local-disk pane. The toolbar
+shows only the essential actions (borderless symbols, customizable):
+**Up**, **Upload** (file picker, or drag files in from Finder / ⌘V after
+copying in Finder), **Download** (selection to the download folder),
+and a **Search** magnifier that expands into a field on click (Esc
+collapses). Choosing the download folder (default `~/Downloads`,
+remembered), Connect, and Refresh live in the File menu — the toolbar
+hides entirely while no device is connected, leaving the empty-state
+Connect button as the way in. The header holds
 the device name, storage picker, and a search field that filters the
 current folder; column headings sort (click again to reverse). A
 spinner shows while connecting/browsing, and a guidance view appears

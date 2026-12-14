@@ -172,12 +172,14 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        // Adjacent items: each action is a fixed-width (44pt) custom
+        // Adjacent items: each action is a fixed-width (40pt) custom
         // view item, so center-to-center spacing is uniform and wide.
         // (System image items + .space/flexibleSpace separators render
         // cramped or uneven in the unified toolbar.) Search trails last.
-        [Self.upItemID, Self.uploadItemID, Self.downloadItemID,
-         Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.searchItemID]
+        // Only the essential four are shown by default: Up (navigation),
+        // Upload, Download, Search. Folder/Connect/Refresh live in the
+        // File menu (and can be customized back into the toolbar).
+        [Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.searchItemID]
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
@@ -194,7 +196,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        // Customization palette includes the menu-only actions too.
+        toolbarDefaultItemIdentifiers(toolbar) + [Self.folderItemID, Self.connectItemID, Self.refreshItemID]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
