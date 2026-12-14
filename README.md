@@ -13,7 +13,7 @@ lightweight, fast, and simple where the original uses Electron.
 
 ## Status
 
-🚧 **In development — Phases 0–3 of 6 complete**
+🚧 **In development — Phases 0–5 of 6 complete**
 
 - [x] Phase 0 — Repo created, upstream cloned locally as reference
 - [x] Phase 1 — Kalam kernel builds and `dlopen`s on macOS 27 (arm64);
@@ -24,8 +24,13 @@ lightweight, fast, and simple where the original uses Electron.
 - [x] Phase 3 — AppKit shell: split-pane browser (local ↔ device);
       verified launching in both mock mode and real-device mode
       (`OPENMTP_USE_REAL_DEVICE=1`, Nothing A069P root listing = 16 entries)
-- [ ] Phase 4 — Real device support (USB hotplug, storage picker)
-- [ ] Phase 5 — Transfers: upload/download >4 GB, drag & drop, file operations
+- [x] Phase 4 — Real device support: USB hotplug auto-connect via IOKit
+      matching notifications (Android vendor-ID filtered), storage picker
+- [x] Phase 5 — Transfers in the UI: transfer bar with progress/speed and
+      queue (`TransferCoordinator`), drag & drop both ways between panes
+      and Finder→device uploads, Send/Download buttons, context menus,
+      file operations (new folder / rename / delete) and keyboard
+      shortcuts (⌘N ⌘D ⌘R ⌫ ⌘C ⌘V, ⌘A)
 - [ ] Phase 6 — Packaging: signed `.app`/`.dmg`, CI, docs
 
 ## Why native?
@@ -86,11 +91,25 @@ OPENMTP_USE_REAL_DEVICE=1 OPENMTP_DEBUG=1 ./.build/debug/OpenMTPNative
                                          # real device via Kalam; debug logs to stderr
 ```
 
-The device pane auto-connects on launch; **Connect/Reconnect** and the
-toolbar button retry. Set the phone's USB mode to **File Transfer / MTP**
-and unlock it before connecting. `KALAM_DYLIB` overrides the dylib search
-path (default: `Vendor/lib/arm64/kalam-seg5.dylib` relative to the working
-directory / executable, then app-bundle `Contents/Frameworks/`).
+The device pane auto-connects on launch and, in real-device mode, whenever
+a phone is plugged in (USB watcher); unplugging marks it disconnected.
+**Connect/Reconnect** and the toolbar button also retry manually. Set the
+phone's USB mode to **File Transfer / MTP** and unlock it before connecting.
+`KALAM_DYLIB` overrides the dylib search path (default:
+`Vendor/lib/arm64/kalam-seg5.dylib` relative to the working directory /
+executable, then app-bundle `Contents/Frameworks/`).
+
+Transfers run through a bottom progress bar (one at a time, queued;
+Cancel stops UI updates — Kalam has no cancel API, so a device-side
+transfer may still finish in the background). Drag files between the
+panes, or from Finder onto the device pane; use **Send to Device** /
+**Download** buttons or ⌘C/⌘V across panes for explicit transfers.
+Dragging device files *out* to Finder isn't supported yet (needs
+`NSFilePromiseReceiver`); download to the local pane instead.
+
+Keyboard shortcuts (active pane): ⌘N new folder · ⌘D rename · ⌫ delete
+(local: to Trash, device: permanent, with confirmation) · ⌘R refresh ·
+⌘C copy selection · ⌘V paste to this pane · ⌘A select all.
 
 ## Using it (once built)
 

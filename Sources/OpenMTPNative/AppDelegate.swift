@@ -43,12 +43,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "Quit OpenMTP Native", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
+        // File menu: pane operations. Actions are nil-target, so they walk
+        // the responder chain to the active pane (text fields still get
+        // their standard Copy/Paste first, as they are earlier in the chain).
+        let fileItem = NSMenuItem()
+        mainMenu.addItem(fileItem)
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(withTitle: "New Folder", action: #selector(BrowserPaneViewController.keyNewFolder(_:)), keyEquivalent: "n")
+        fileMenu.addItem(withTitle: "Rename…", action: #selector(BrowserPaneViewController.keyRename(_:)), keyEquivalent: "d")
+        fileMenu.addItem(withTitle: "Refresh", action: #selector(BrowserPaneViewController.keyRefreshPanel(_:)), keyEquivalent: "r")
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Delete", action: #selector(BrowserPaneViewController.keyDelete(_:)), keyEquivalent: "\u{7f}")
+        fileItem.submenu = fileMenu
+
         let editItem = NSMenuItem()
         mainMenu.addItem(editItem)
         let editMenu = NSMenu(title: "Edit")
         editMenu.addItem(withTitle: "Cut", action: Selector(("cut:")), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: Selector(("copy:")), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: Selector(("paste:")), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Copy", action: #selector(BrowserPaneViewController.keyCopySelection(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(BrowserPaneViewController.keyPasteSelection(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: Selector(("selectAll:")), keyEquivalent: "a")
         editItem.submenu = editMenu
 

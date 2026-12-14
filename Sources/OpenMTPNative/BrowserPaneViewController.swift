@@ -1,4 +1,6 @@
 import AppKit
+import Foundation
+import MTPDomain
 
 struct PaneItem {
     var name: String
@@ -11,9 +13,21 @@ struct PaneItem {
     var localURL: URL?
 }
 
+/// JSON payload for in-app device→local drags.
+struct DeviceDragPayload: Codable {
+    var storageID: UInt32
+    var paths: [String]
+}
+
+extension NSPasteboard.PasteboardType {
+    static let deviceFiles = NSPasteboard.PasteboardType("com.thisismartinn.openmtp.device-files")
+}
+
 /// Shared chrome for both panes: header row (title + subclass controls +
 /// Up/Refresh), a path field, a view-based table (icon/name, size,
-/// modified), and a status line.
+/// modified), and a status line. Also owns drag source/destination
+/// plumbing, context menus and ⌘-key dispatch; subclasses override the
+/// `open` hooks.
 class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     var items: [PaneItem] = []
 
@@ -24,11 +38,25 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     let upButton = NSButton()
     let refreshButton = NSButton()
 
-    /// Subclasses add controls (e.g. device Connect button, storage popup).
+    /// Set by MainViewController: enqueues a transfer with the shared coordinator.
+    var transferEnqueuer: ((TransferRequest) -> Void)?
+
+    // MARK: Subclass hooks
+
     func makeExtraHeaderViews() -> [NSView] { [] }
     func paneTitle() -> String { "" }
     func reload() {}
     func openItem(_ item: PaneItem) {}
+    func selectionChanged() {}
+    func createNewFolder() {}
+    func renameSelected() {}
+    func deleteSelected() {}
+    func copySelected() {}
+    func pasteStaged() {}
+    func pasteboardWriter(for item: PaneItem) -> NSPasteboardWriting? { nil }
+    func canAcceptDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool { false }
+    func performDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool { false }
+    func makeContextMenu() -> NSMenu? { nil }
 
     override func loadView() {
         let root = NSView()
@@ -68,6 +96,8 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         root.addSubview(pathField)
 
         configureTable()
+        tableView.registerForDraggedTypes([.fileURL, .deviceFiles])
+
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = tableView
@@ -112,22 +142,28 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         tableView.usesAlternatingRowBackgroundColors = true
         tableView.allowsMultipleSelection = true
 
-        func column(_ id: String, _ title: String, _ width: CGFloat) -> NSTableColumn {
+        func column(_ id: String, _ title: String, _ width: CGFloat) {
             let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             c.title = title
             c.width = width
             c.resizingMask = [.autoresizingMask]
             tableView.addTableColumn(c)
-            return c
         }
-        _ = column("name", "Name", 300)
-        _ = column("size", "Size", 110)
-        _ = column("modified", "Modified", 170)
+        column("name", "Name", 300)
+        column("size", "Size", 110)
+        column("modified", "Modified", 170)
+    }
+
+    // MARK: Table state helpers
+
+    var selectedItems: [PaneItem] {
+        tableView.selectedRowIndexes.compactMap { $0 < items.count ? items[$0] : nil }
     }
 
     func refreshTable(status: String? = nil) {
         tableView.reloadData()
         statusLabel.stringValue = status ?? defaultStatusText()
+        selectionChanged()
     }
 
     func defaultStatusText() -> String {
@@ -144,6 +180,11 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         }
     }
 
+    func showStatus(_ text: String, isError: Bool = false) {
+        statusLabel.stringValue = text
+        statusLabel.textColor = isError ? .systemRed : .secondaryLabelColor
+    }
+
     @objc func handleUp() {}
     @objc func handleRefresh() { reload() }
 
@@ -153,12 +194,121 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         openItem(items[row])
     }
 
-    // MARK: Table data source / delegate
+    // MARK: Keyboard shortcuts (dispatched via main-menu key equivalents;
+    // the pane whose table is first responder receives them first)
+
+    @objc func keyNewFolder(_ sender: Any?) { createNewFolder() }
+    @objc func keyRename(_ sender: Any?) { renameSelected() }
+    @objc func keyDelete(_ sender: Any?) { deleteSelected() }
+    @objc func keyRefreshPanel(_ sender: Any?) { reload() }
+    @objc func keyCopySelection(_ sender: Any?) { copySelected() }
+    @objc func keyPasteSelection(_ sender: Any?) { pasteStaged() }
+
+    // MARK: Dialogs
+
+    func promptForText(title: String, message: String, initial: String) -> String? {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = title
+        alert.informativeText = message
+        let field = NSTextField(string: initial)
+        field.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        field.selectText(nil)
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    func confirmAction(title: String, message: String, confirmTitle: String = "Delete") -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: confirmTitle)
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func showError(_ message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Something went wrong"
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    func menuItem(_ title: String, action: Selector, enabled: Bool = true) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.isEnabled = enabled
+        return item
+    }
+
+    // MARK: Dragging helpers
+
+    func draggedFileURLs(_ info: NSDraggingInfo) -> [URL] {
+        let pb = info.draggingPasteboard
+        if let urls = pb.readObjects(forClasses: [NSURL.self],
+                                     options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]) as? [URL] {
+            return urls
+        }
+        return []
+    }
+
+    func draggedDevicePayload(_ info: NSDraggingInfo) -> DeviceDragPayload? {
+        guard let data = info.draggingPasteboard.data(forType: .deviceFiles) else { return nil }
+        return try? JSONDecoder().decode(DeviceDragPayload.self, from: data)
+    }
+
+    // MARK: NSTableViewDataSource (drag source)
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard row >= 0, row < items.count else { return nil }
+        return pasteboardWriter(for: items[row])
+    }
+
+    // MARK: NSTableViewDelegate
+
     func tableViewSelectionDidChange(_ notification: Notification) {
         statusLabel.stringValue = defaultStatusText()
+        statusLabel.textColor = .secondaryLabelColor
+        selectionChanged()
+    }
+
+    func tableView(_ tableView: NSTableView, menuFor event: NSEvent) -> NSMenu? {
+        let point = tableView.convert(event.locationInWindow, from: nil)
+        let row = tableView.row(at: point)
+        guard row >= 0, row < items.count else { return nil }
+        if !tableView.selectedRowIndexes.contains(row) {
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        return makeContextMenu()
+    }
+
+    // MARK: Dragging destination (subclass decides via hooks)
+
+    func tableView(_ tableView: NSTableView, validateDrop proposedInfo: NSDraggingInfo,
+                   proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        let target: PaneItem? = (row >= 0 && row < items.count && items[row].isFolder) ? items[row] : nil
+        if target != nil {
+            tableView.setDropRow(row, dropOperation: .on)
+        }
+        return canAcceptDrop(proposedInfo, on: target) ? .copy : []
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo,
+                   row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        let target: PaneItem? = (row >= 0 && row < items.count && items[row].isFolder) ? items[row] : nil
+        return performDrop(info, on: target)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

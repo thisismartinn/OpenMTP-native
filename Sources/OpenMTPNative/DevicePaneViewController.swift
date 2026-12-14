@@ -5,16 +5,31 @@ import MTPDomain
 
 /// Device pane: browses the phone through any `MTPDeviceSession`.
 /// Defaults to the in-memory mock; set `OPENMTP_USE_REAL_DEVICE=1` to talk
-/// to a real device over Kalam.
+/// to a real device over Kalam. In real mode a USB watcher auto-connects
+/// when a phone is plugged in and marks the pane disconnected on removal.
 final class DevicePaneViewController: BrowserPaneViewController {
     private var session: MTPDeviceSession?
     private var storages: [MTPStorage] = []
     private var storageID: UInt32 = 0
     private var currentPath = "/"
     private var connected = false
+    private var connectInFlight = false
+    private var watcherGeneration = 0
+
+    private let usbWatcher = USBDeviceWatcher()
 
     private let connectButton = NSButton(title: "Connect", target: nil, action: nil)
     private let storagePopup = NSPopUpButton()
+    private let downloadButton = NSButton(title: "← Download", target: nil, action: nil)
+
+    /// Set by MainViewController: local folder downloads land in.
+    var localDownloadDirectoryProvider: (() -> String)?
+
+    // Read by MainViewController to wire local-pane uploads / device downloads.
+    var transferSession: MTPDeviceSession? { connected ? session : nil }
+    var transferStorageID: UInt32 { storageID }
+    var currentDevicePath: String { currentPath }
+    var isConnected: Bool { connected }
 
     private var useRealDevice: Bool {
         ProcessInfo.processInfo.environment["OPENMTP_USE_REAL_DEVICE"] == "1"
@@ -26,9 +41,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
         }
     }
 
-    override func paneTitle() -> String {
-        connected ? titleLabel.stringValue : "Android Device"
-    }
+    override func paneTitle() -> String { "Android Device" }
 
     override func makeExtraHeaderViews() -> [NSView] {
         connectButton.bezelStyle = .rounded
@@ -37,7 +50,12 @@ final class DevicePaneViewController: BrowserPaneViewController {
         storagePopup.target = self
         storagePopup.action = #selector(storageChanged)
         storagePopup.isHidden = true
-        return [storagePopup, connectButton]
+        downloadButton.bezelStyle = .rounded
+        downloadButton.target = self
+        downloadButton.action = #selector(handleDownload)
+        downloadButton.isEnabled = false
+        downloadButton.toolTip = "Download selected files to this Mac's current folder (left pane)"
+        return [storagePopup, downloadButton, connectButton]
     }
 
     override func viewDidLoad() {
@@ -45,9 +63,46 @@ final class DevicePaneViewController: BrowserPaneViewController {
         pathField.isEditable = false
         pathField.stringValue = "/"
         statusLabel.stringValue = useRealDevice
-            ? "Not connected — plug in your phone in File Transfer mode, then Connect."
+            ? "Waiting for device — plug in your phone in File Transfer mode…"
             : "Mock device — press Connect."
         connect()
+
+        if useRealDevice {
+            startUSBWatcher()
+        }
+    }
+
+    private func startUSBWatcher() {
+        usbWatcher.start { [weak self] present in
+            guard let self else { return }
+            self.watcherGeneration += 1
+            let generation = self.watcherGeneration
+            // Let USB enumeration / the phone's permission prompt settle.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, generation == self.watcherGeneration else { return }
+                if present {
+                    if !self.connected {
+                        self.debugLog("USB watcher: device present -> auto-connect")
+                        self.connect()
+                    }
+                } else if self.connected {
+                    self.debugLog("USB watcher: device removed -> marking disconnected")
+                    self.markDisconnected()
+                }
+            }
+        }
+    }
+
+    private func markDisconnected() {
+        connected = false
+        session = nil
+        storages = []
+        items = []
+        titleLabel.stringValue = "Android Device"
+        storagePopup.removeAllItems()
+        storagePopup.isHidden = true
+        connectButton.title = "Connect"
+        refreshTable(status: "Device disconnected.")
     }
 
     private func makeSession() throws -> MTPDeviceSession {
@@ -57,19 +112,26 @@ final class DevicePaneViewController: BrowserPaneViewController {
         return MockMTPDeviceSession()
     }
 
-    @objc func handleConnect() { connect() }
+    @objc func handleConnect() { connect(force: true) }
 
-    func connect() {
+    func connect(force: Bool = false) {
+        guard !connectInFlight else { return }
+        if connected && !force { return }
+        connectInFlight = true
         Task { [weak self] in
             guard let self else { return }
+            defer { self.connectInFlight = false }
             do {
+                if let old = self.session {
+                    _ = try? await old.dispose()
+                }
                 let session = try self.makeSession()
                 self.session = session
                 let device = try await session.initialize()
                 let storages = try await session.fetchStorages()
                 self.debugLog("connected: \(device.displayName), storages=\(storages.count)")
                 guard let first = storages.first else {
-                    await MainActor.run { self.showStatus("Connected to \(device.displayName), but no storage found.") }
+                    await MainActor.run { self.showStatus("Connected to \(device.displayName), but no storage found.", isError: true) }
                     return
                 }
                 self.storages = storages
@@ -88,7 +150,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
                 await MainActor.run { [weak self] in
                     self?.connected = false
                     self?.titleLabel.stringValue = "Android Device"
-                    self?.showStatus("Connection failed: \(error.localizedDescription)")
+                    self?.showStatus("Connection failed: \(error.localizedDescription)", isError: true)
                 }
             }
         }
@@ -123,27 +185,26 @@ final class DevicePaneViewController: BrowserPaneViewController {
         Task { [weak self] in
             guard let self else { return }
             do { try await self.walk(to: path) }
-            catch { await MainActor.run { self.showStatus("Refresh failed: \(error.localizedDescription)") } }
+            catch { await MainActor.run { self.showStatus("Refresh failed: \(error.localizedDescription)", isError: true) } }
         }
     }
 
     override func handleUp() {
         guard connected, currentPath != "/" else { return }
         let parent = (currentPath as NSString).deletingLastPathComponent
-        let target = parent.isEmpty ? "/" : parent
-        Task { [weak self] in
-            guard let self else { return }
-            do { try await self.walk(to: target) }
-            catch { await MainActor.run { self.showStatus("Open failed: \(error.localizedDescription)") } }
-        }
+        navigate(to: parent.isEmpty ? "/" : parent)
     }
 
     override func openItem(_ item: PaneItem) {
         guard item.isFolder else { return }
+        navigate(to: item.path)
+    }
+
+    private func navigate(to path: String) {
         Task { [weak self] in
             guard let self else { return }
-            do { try await self.walk(to: item.path) }
-            catch { await MainActor.run { self.showStatus("Open failed: \(error.localizedDescription)") } }
+            do { try await self.walk(to: path) }
+            catch { await MainActor.run { self.showStatus("Open failed: \(error.localizedDescription)", isError: true) } }
         }
     }
 
@@ -151,20 +212,169 @@ final class DevicePaneViewController: BrowserPaneViewController {
         let index = storagePopup.indexOfSelectedItem
         guard index >= 0, index < storages.count else { return }
         storageID = storages[index].id
-        Task { [weak self] in
-            guard let self else { return }
-            do { try await self.walk(to: "/") }
-            catch { await MainActor.run { self.showStatus("Open failed: \(error.localizedDescription)") } }
-        }
+        navigate(to: "/")
     }
 
-    private func showStatus(_ text: String) {
-        statusLabel.stringValue = text
-        statusLabel.textColor = .systemRed
+    override func selectionChanged() {
+        downloadButton.isEnabled = connected && !selectedItems.isEmpty
     }
 
     override func refreshTable(status: String? = nil) {
         super.refreshTable(status: status)
-        statusLabel.textColor = .secondaryLabelColor
+        if status != nil { statusLabel.textColor = .secondaryLabelColor }
+        selectionChanged()
+    }
+
+    // MARK: Downloads
+
+    @objc func handleDownload() {
+        let paths = selectedItems.map(\.path)
+        guard connected, let session, !paths.isEmpty else { return }
+        let destination = localDownloadDirectoryProvider?() ?? NSHomeDirectory()
+        let label = paths.count == 1 ? (paths[0] as NSString).lastPathComponent : "\(paths.count) items"
+        transferEnqueuer?(TransferRequest(
+            kind: .download, label: label, session: session, storageID: storageID,
+            sources: paths, destination: destination))
+        showStatus("Downloading \(label)…")
+    }
+
+    // MARK: File operations
+
+    private func runDeviceOp(_ errorTitle: String, _ work: @escaping (MTPDeviceSession) async throws -> Void) {
+        guard connected, let session else {
+            showStatus("Device not connected.", isError: true)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await work(session)
+                try await self.walk(to: self.currentPath)
+            } catch {
+                await MainActor.run { self.showError("\(errorTitle): \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    override func createNewFolder() {
+        guard connected else { return }
+        guard let name = promptForText(title: "New Folder", message: "Folder name:", initial: "New Folder"),
+              !name.contains("/"), name != "." else { return }
+        let path = currentPath == "/" ? "/\(name)" : "\(currentPath)/\(name)"
+        let sid = storageID
+        runDeviceOp("Could not create folder") { session in
+            try await session.makeDirectory(storageID: sid, path: path)
+        }
+    }
+
+    override func renameSelected() {
+        guard connected, let item = selectedItems.first else { return }
+        guard let name = promptForText(title: "Rename", message: "New name:", initial: item.name),
+              !name.contains("/"), name != item.name else { return }
+        let sid = storageID
+        runDeviceOp("Could not rename") { session in
+            try await session.rename(storageID: sid, path: item.path, newName: name)
+        }
+    }
+
+    override func deleteSelected() {
+        guard connected else { return }
+        let paths = selectedItems.map(\.path)
+        guard !paths.isEmpty else { return }
+        guard confirmAction(title: "Delete from device?",
+                            message: "Permanently delete \(paths.count) item\(paths.count == 1 ? "" : "s") from \(titleLabel.stringValue)? This cannot be undone.") else { return }
+        let sid = storageID
+        runDeviceOp("Could not delete") { session in
+            try await session.delete(storageID: sid, paths: paths)
+        }
+    }
+
+    override func copySelected() {
+        guard connected, !selectedItems.isEmpty else { return }
+        let paths = selectedItems.map(\.path)
+        TransferClipboard.shared.current = .deviceFiles(storageID: storageID, paths: paths)
+        if let payload = try? JSONEncoder().encode(DeviceDragPayload(storageID: storageID, paths: paths)) {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setData(payload, forType: .deviceFiles)
+        }
+        showStatus("Copied \(paths.count) item\(paths.count == 1 ? "" : "s") — ⌘V in the local pane downloads them.")
+    }
+
+    override func pasteStaged() {
+        guard connected, let session else {
+            showStatus("Device not connected.", isError: true)
+            return
+        }
+        var localURLs: [URL] = []
+        if case let .localFiles(urls) = TransferClipboard.shared.current {
+            localURLs = urls
+        } else {
+            localURLs = NSPasteboard.general.readObjects(
+                forClasses: [NSURL.self], options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        }
+        guard !localURLs.isEmpty else {
+            showStatus("Nothing to paste here — copy files in Finder or ⌘C in the local pane first.")
+            return
+        }
+        enqueueUpload(session: session, localURLs: localURLs, into: currentPath)
+    }
+
+    private func enqueueUpload(session: MTPDeviceSession, localURLs: [URL], into deviceDirectory: String) {
+        let label = localURLs.count == 1
+            ? localURLs[0].lastPathComponent
+            : "\(localURLs.count) items"
+        transferEnqueuer?(TransferRequest(
+            kind: .upload, label: label, session: session, storageID: storageID,
+            sources: localURLs.map(\.path), destination: deviceDirectory) { [weak self] success in
+                if success {
+                    DispatchQueue.main.async { self?.reload() }
+                }
+            })
+        showStatus("Uploading \(label)…")
+    }
+
+    // MARK: Dragging
+
+    override func pasteboardWriter(for item: PaneItem) -> NSPasteboardWriting? {
+        guard connected else { return nil }
+        let payload = DeviceDragPayload(storageID: storageID, paths: [item.path])
+        guard let data = try? JSONEncoder().encode(payload) else { return nil }
+        let writer = NSPasteboardItem()
+        writer.setData(data, forType: .deviceFiles)
+        return writer
+    }
+
+    override func canAcceptDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool {
+        // Accept Finder/local file URLs only. Device→device drags are not
+        // supported (the custom payload type is handled by the local pane).
+        connected && !draggedFileURLs(info).isEmpty
+    }
+
+    override func performDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool {
+        guard connected, let session else { return false }
+        let urls = draggedFileURLs(info)
+        guard !urls.isEmpty else { return false }
+        enqueueUpload(session: session, localURLs: urls, into: item?.path ?? currentPath)
+        return true
+    }
+
+    // MARK: Context menu
+
+    override func makeContextMenu() -> NSMenu? {
+        let selected = selectedItems
+        guard !selected.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.addItem(menuItem(selected[0].isFolder ? "Open" : "Preview (unavailable)", action: #selector(handleDoubleClick), enabled: selected[0].isFolder))
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Download", action: #selector(handleDownload)))
+        menu.addItem(.separator())
+        menu.addItem(menuItem("New Folder", action: #selector(keyNewFolder(_:))))
+        menu.addItem(menuItem("Rename", action: #selector(keyRename(_:)), enabled: selected.count == 1))
+        menu.addItem(menuItem("Delete", action: #selector(keyDelete(_:))))
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Copy", action: #selector(keyCopySelection(_:))))
+        menu.addItem(menuItem("Paste", action: #selector(keyPasteSelection(_:))))
+        return menu
     }
 }
