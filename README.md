@@ -16,7 +16,9 @@ lightweight, fast, and simple where the original uses Electron.
 🚧 **In development — Phase 1 of 6 complete**
 
 - [x] Phase 0 — Repo created, upstream cloned locally as reference
-- [x] Phase 1 — Kalam kernel builds and `dlopen`s on macOS 27 (arm64)
+- [x] Phase 1 — Kalam kernel builds and `dlopen`s on macOS 27 (arm64);
+      verified end-to-end against a real device (Nothing A069P, MTP mode)
+      via `Scripts/kalam-probe.c`: Initialize → FetchStorages → Walk("/") → Dispose
 - [ ] Phase 2 — Swift ↔ Kalam FFI bridge (`async`/`await` over C callbacks)
 - [ ] Phase 3 — AppKit shell: split-pane browser (local ↔ device) with mock device
 - [ ] Phase 4 — Real device support (USB hotplug, storage picker)
