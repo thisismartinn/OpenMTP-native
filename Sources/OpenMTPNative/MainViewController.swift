@@ -107,6 +107,39 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         devicePane.transferEnqueuer = { [weak self] request in
             self?.coordinator.enqueue(request)
         }
+        // Toolbar actions only make sense while a device is connected;
+        // hide them (not just disable) in the disconnected empty state.
+        devicePane.onConnectionStateChanged = { [weak self] connected in
+            self?.applyToolbarVisibility(connected)
+        }
+        applyToolbarVisibility(false)
+    }
+
+    private func applyToolbarVisibility(_ connected: Bool) {
+        guard let toolbar = view.window?.toolbar else { return }
+        let actionIDs: Set<NSToolbarItem.Identifier> = [
+            Self.upItemID, Self.uploadItemID, Self.downloadItemID,
+            Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.searchItemID,
+        ]
+        // NSToolbarItem.isVisible is read-only; visibility is managed by
+        // inserting/removing items. Rebuild the action group in order.
+        // (Index-based removal: removeItem(identifier:) is macOS 15+.)
+        var index = 0
+        while index < toolbar.items.count {
+            if actionIDs.contains(toolbar.items[index].itemIdentifier) {
+                toolbar.removeItem(at: index)
+            } else {
+                index += 1
+            }
+        }
+        if connected {
+            var position = toolbar.items.count
+            for id in toolbarDefaultItemIdentifiers(toolbar) where actionIDs.contains(id) {
+                toolbar.insertItem(withItemIdentifier: id, at: position)
+                position += 1
+            }
+        }
+        toolbar.validateVisibleItems()
     }
 
     // MARK: Transfer bar state
@@ -212,10 +245,10 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
                 field.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                 field.centerYAnchor.constraint(equalTo: container.centerYAnchor),
                 field.heightAnchor.constraint(equalToConstant: 28),
-                container.widthAnchor.constraint(greaterThanOrEqualToConstant: 246),
+                container.widthAnchor.constraint(greaterThanOrEqualToConstant: 186),
             ])
             item.view = container
-            item.minSize = NSSize(width: 246, height: 28)
+            item.minSize = NSSize(width: 186, height: 28)
             return item
         case .space:
             return NSToolbarItem(itemIdentifier: itemIdentifier)

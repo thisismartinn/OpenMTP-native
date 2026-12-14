@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainViewController = main
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1150, height: 680),
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 520),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         window.contentViewController = main
@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.minSize = NSSize(width: 560, height: 360)
         // Setting contentViewController can resize the window to the
         // controller's fitting size; explicitly restore the intended frame.
-        window.setFrame(NSRect(x: 0, y: 0, width: 1150, height: 680), display: true)
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 520), display: true)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

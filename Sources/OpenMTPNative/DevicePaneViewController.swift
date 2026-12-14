@@ -44,6 +44,9 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
     }()
 
+    /// Set by MainViewController: toolbar items are shown only while connected.
+    var onConnectionStateChanged: ((Bool) -> Void)?
+
     // Read by MainViewController for toolbar validation.
     var transferSession: MTPDeviceSession? { connected ? session : nil }
     var transferStorageID: UInt32 { storageID }
@@ -89,7 +92,9 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         searchField.delegate = self
         searchField.setAccessibilityLabel("Search in current folder")
         if searchField.superview == nil {
-            searchField.widthAnchor.constraint(equalToConstant: 230).isActive = true
+            // Flexible: toolbar may shrink the field at narrow widths
+            // instead of pushing it into the overflow menu.
+            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
         }
         return searchField
     }
@@ -155,6 +160,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
 
     private func markDisconnected() {
         connected = false
+        onConnectionStateChanged?(false)
         session = nil
         storages = []
         items = []
@@ -212,6 +218,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
                 self.storageID = first.id
                 await MainActor.run {
                     self.connected = true
+                    self.onConnectionStateChanged?(true)
                     self.titleLabel.stringValue = device.displayName
                     // Window title names the current content, not the app
                     // (toolbars.md › Titles).
@@ -226,6 +233,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.connected = false
+                    self.onConnectionStateChanged?(false)
                     self.titleLabel.stringValue = "Android Device"
                     self.view.window?.title = "Android Device"
                     self.setBusy(false)
