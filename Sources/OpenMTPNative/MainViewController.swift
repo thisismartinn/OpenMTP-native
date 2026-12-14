@@ -27,6 +27,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private static let folderItemID = NSToolbarItem.Identifier("downloadFolder")
     private static let upItemID = NSToolbarItem.Identifier("up")
     private static let searchItemID = NSToolbarItem.Identifier("search")
+    private static let deleteItemID = NSToolbarItem.Identifier("delete")
 
     override func loadView() {
         let root = NSView()
@@ -124,7 +125,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private func applyToolbarVisibility(_ connected: Bool) {
         guard let toolbar = view.window?.toolbar else { return }
         let actionIDs: Set<NSToolbarItem.Identifier> = [
-            Self.upItemID, Self.uploadItemID, Self.downloadItemID,
+            Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.deleteItemID,
             Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.searchItemID,
         ]
         // NSToolbarItem.isVisible is read-only; visibility is managed by
@@ -179,14 +180,14 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         // Only the essential four are shown by default: Up (navigation),
         // Upload, Download, Search. Folder/Connect/Refresh live in the
         // File menu (and can be customized back into the toolbar).
-        [Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.searchItemID]
+        [Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.deleteItemID, Self.searchItemID]
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
         case Self.uploadItemID:
             return devicePane.isConnected
-        case Self.downloadItemID:
+        case Self.downloadItemID, Self.deleteItemID:
             return devicePane.isConnected && devicePane.hasSelection
         case Self.upItemID:
             return devicePane.isConnected && devicePane.currentDevicePath != "/"
@@ -228,6 +229,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
                                    symbol: "folder",
                                    toolTip: "Choose Download Folder…",
                                    target: devicePane, action: #selector(DevicePaneViewController.handleChooseDownloadFolder))
+        case Self.deleteItemID:
+            return makeToolbarItem(itemIdentifier, label: "Delete",
+                                   symbol: "trash",
+                                   toolTip: "Delete selected items",
+                                   target: devicePane, action: #selector(BrowserPaneViewController.keyDelete(_:)))
         case Self.upItemID:
             return makeToolbarItem(itemIdentifier, label: "Up",
                                    symbol: "chevron.up",
@@ -348,7 +354,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         // place made the toolbar layout drop them without an
         // overflow indicator.
         let transientIDs: Set<NSToolbarItem.Identifier> = [
-            Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.folderItemID,
+            Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.deleteItemID, Self.folderItemID,
         ]
         var index = 0
         while index < toolbar.items.count {

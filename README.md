@@ -125,21 +125,21 @@ The window is a single device browser — no local-disk pane. The toolbar
 shows only the essential actions (borderless symbols, customizable):
 **Up**, **Upload** (file picker, or drag files in from Finder / ⌘V after
 copying in Finder), **Download** (selection to the download folder),
-and a **Search** magnifier that expands into a field on click (Esc
-collapses). Choosing the download folder (default `~/Downloads`,
-remembered), Connect, and Refresh live in the File menu — the toolbar
-hides entirely while no device is connected, leaving the empty-state
-Connect button as the way in. The header holds
-the device name, storage picker, and a search field that filters the
-current folder; column headings sort (click again to reverse). A
-spinner shows while connecting/browsing, and a guidance view appears
-when no device is connected or a folder is empty. Window title shows
+**Delete** (trash; permanent, with confirmation), and a **Search**
+magnifier that expands into a field on click (Esc collapses).
+Choosing the download folder (default `~/Downloads`, remembered),
+Connect, and Refresh live in the File menu — the toolbar hides
+entirely while no device is connected, leaving the empty-state
+Connect button as the way in. The header holds the storage picker
+(when a device has multiple storages) and a busy spinner; column
+headings sort (click again to reverse). A guidance view appears when
+no device is connected or a folder is empty. Window title shows
 the connected device's name.
 Transfers run through a bottom progress bar (one at a time, queued;
 Cancel stops UI updates — Kalam has no cancel API, so a device-side
 transfer may still finish in the background). Dragging device files
-*out* to Finder isn't supported yet (needs `NSFilePromiseReceiver`);
-use Download instead.
+*out* to Finder/Desktop works via file promises: the file downloads
+on drop (folders download recursively).
 
 Keyboard shortcuts: ⌘N new folder · ⌘D rename · ⌫ delete (permanent,
 with confirmation) · ⌘R refresh · ⌘V uploads files copied in Finder ·

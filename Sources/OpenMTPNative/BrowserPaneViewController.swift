@@ -14,16 +14,6 @@ struct PaneItem {
     var modified: Date?
 }
 
-/// JSON payload for in-app device→local drags.
-struct DeviceDragPayload: Codable {
-    var storageID: UInt32
-    var paths: [String]
-}
-
-extension NSPasteboard.PasteboardType {
-    static let deviceFiles = NSPasteboard.PasteboardType("com.thisismartinn.openmtp.device-files")
-}
-
 /// Shared chrome for both panes: header row (title + subclass controls +
 /// Up/Refresh), a path field, a view-based table (icon/name, size,
 /// modified), and a status line. Also owns drag source/destination
@@ -120,7 +110,7 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         root.addSubview(pathField)
 
         configureTable()
-        tableView.registerForDraggedTypes([.fileURL, .deviceFiles])
+        tableView.registerForDraggedTypes([.fileURL])
 
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -360,11 +350,6 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
             return urls
         }
         return []
-    }
-
-    func draggedDevicePayload(_ info: NSDraggingInfo) -> DeviceDragPayload? {
-        guard let data = info.draggingPasteboard.data(forType: .deviceFiles) else { return nil }
-        return try? JSONDecoder().decode(DeviceDragPayload.self, from: data)
     }
 
     // MARK: NSTableViewDataSource (drag source)

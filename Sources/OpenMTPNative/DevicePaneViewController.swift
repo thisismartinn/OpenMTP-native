@@ -555,11 +555,6 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         guard connected, !selectedItems.isEmpty else { return }
         let paths = selectedItems.map(\.path)
         TransferClipboard.shared.current = .deviceFiles(storageID: storageID, paths: paths)
-        if let payload = try? JSONEncoder().encode(DeviceDragPayload(storageID: storageID, paths: paths)) {
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setData(payload, forType: .deviceFiles)
-        }
         showStatus("Copied \(paths.count) item\(paths.count == 1 ? "" : "s") — use Download (⬇) to save them to this Mac.")
     }
 
@@ -599,17 +594,20 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     // MARK: Dragging
 
     override func pasteboardWriter(for item: PaneItem) -> NSPasteboardWriting? {
-        guard connected else { return nil }
-        let payload = DeviceDragPayload(storageID: storageID, paths: [item.path])
-        guard let data = try? JSONEncoder().encode(payload) else { return nil }
-        let writer = NSPasteboardItem()
-        writer.setData(data, forType: .deviceFiles)
-        return writer
+        guard connected, let session else { return nil }
+        // File promise: Finder/Desktop drops trigger a real download of
+        // the item to the promised URL (see DeviceFilePromiseHandler).
+        let handler = DeviceFilePromiseHandler(
+            session: session, storageID: storageID, devicePath: item.path,
+            fileName: item.name, isFolder: item.isFolder)
+        let provider = NSFilePromiseProvider(fileType: handler.fileType, delegate: handler)
+        provider.userInfo = handler
+        return provider
     }
 
     override func canAcceptDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool {
-        // Accept Finder file URLs only. Dragging device files out to Finder
-        // needs NSFilePromiseReceiver (deferred) — use Download instead.
+        // Accept Finder file URLs only (device items drag *out* via
+        // NSFilePromiseProvider; see pasteboardWriter).
         connected && !draggedFileURLs(info).isEmpty
     }
 
