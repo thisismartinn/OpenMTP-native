@@ -226,7 +226,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
 
     private static func toolbarSymbol(_ name: String, _ label: String) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: label)?
-            .withSymbolConfiguration(.init(pointSize: 17, weight: .medium))
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
     }
 
     private func makeToolbarItem(_ identifier: NSToolbarItem.Identifier, label: String,
@@ -237,8 +237,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         item.paletteLabel = label
         item.toolTip = toolTip
         // Fixed-width custom view: a borderless symbol button centered
-        // in a 44x28 container gives uniform, generous spacing that
-        // system image items + separators don't provide reliably.
+        // in a 40x28 container gives uniform spacing that system
+        // image items + separators don't provide reliably.
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         let button = NSButton()
@@ -252,14 +252,14 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         button.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(button)
         NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: 44),
+            container.widthAnchor.constraint(equalToConstant: 40),
             container.heightAnchor.constraint(equalToConstant: 28),
             button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
         ])
         item.view = container
-        item.minSize = NSSize(width: 44, height: 28)
-        item.maxSize = NSSize(width: 44, height: 28)
+        item.minSize = NSSize(width: 40, height: 28)
+        item.maxSize = NSSize(width: 40, height: 28)
         return item
     }
 }

@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered, defer: false)
         window.contentViewController = main
         window.title = "OpenMTP Native"
-        window.minSize = NSSize(width: 760, height: 420)
+        window.minSize = NSSize(width: 560, height: 360)
         // Setting contentViewController can resize the window to the
         // controller's fitting size; explicitly restore the intended frame.
         window.setFrame(NSRect(x: 0, y: 0, width: 1150, height: 680), display: true)
