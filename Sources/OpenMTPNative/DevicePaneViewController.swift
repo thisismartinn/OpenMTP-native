@@ -369,6 +369,9 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         // both while disconnected / empty.
         titleLabel.isHidden = true
         pathField.isHidden = !connected
+        // Header row (spinner + storage picker) only earns its height
+        // when one of them is actually visible.
+        updateHeaderVisibility(showingContent: isBusy || !storagePopup.isHidden)
         if !connected && !isBusy {
             emptyIcon?.image = NSImage(systemSymbolName: "iphone.slash", accessibilityDescription: nil)
             emptyTitle.stringValue = "No device connected"

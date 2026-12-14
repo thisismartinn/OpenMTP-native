@@ -37,6 +37,13 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     let pathField = NSTextField()
     let statusLabel = NSTextField(labelWithString: "")
     private(set) var contentScrollView: NSScrollView?
+    private var headerHeightConstraint: NSLayoutConstraint?
+
+    /// Collapses the header row to zero height when it has nothing to
+    /// show (all of title/spinner/storage hidden while disconnected).
+    func updateHeaderVisibility(showingContent: Bool) {
+        headerHeightConstraint?.constant = showingContent ? 28 : 0
+    }
 
     enum SortKey: String { case name, size, modified }
     var sortKey: SortKey = .name
@@ -131,8 +138,10 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(statusLabel)
 
+        let headerHeight = header.heightAnchor.constraint(equalToConstant: 28)
+        headerHeightConstraint = headerHeight
         NSLayoutConstraint.activate([
-            header.heightAnchor.constraint(equalToConstant: 28),
+            headerHeight,
             header.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),

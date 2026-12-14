@@ -335,19 +335,33 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     }
 
     @objc private func expandSearch() {
-        guard let item = searchToolbarItem else { return }
+        guard let item = searchToolbarItem, let toolbar = view.window?.toolbar else { return }
         item.view = expandedSearchView()
         item.minSize = NSSize(width: 260, height: 28)
         item.maxSize = NSSize(width: 260, height: 28)
+        // Like Finder, the expanded field takes over the toolbar:
+        // remove the transfer/navigation items (collapse reinserts
+        // the full set via applyToolbarVisibility). Leaving them in
+        // place made the toolbar layout drop them without an
+        // overflow indicator.
+        let transientIDs: Set<NSToolbarItem.Identifier> = [
+            Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.folderItemID,
+        ]
+        var index = 0
+        while index < toolbar.items.count {
+            if transientIDs.contains(toolbar.items[index].itemIdentifier) {
+                toolbar.removeItem(at: index)
+            } else {
+                index += 1
+            }
+        }
         view.window?.makeFirstResponder(devicePane.makeSearchField())
     }
 
     private func collapseSearch() {
         devicePane.clearSearchAndCollapse()
-        guard let item = searchToolbarItem else { return }
-        item.view = collapsedSearchView()
-        item.minSize = NSSize(width: 34, height: 28)
-        item.maxSize = NSSize(width: 34, height: 28)
+        // Rebuilds the full action set (search recreated collapsed).
+        applyToolbarVisibility(devicePane.isConnected)
         view.window?.makeFirstResponder(devicePane.tableView)
     }
 }
