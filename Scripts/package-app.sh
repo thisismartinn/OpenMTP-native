@@ -77,17 +77,22 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# --- App icon (best effort) ---
-ICONSET="$ROOT/build/AppIcon.iconset"
-rm -rf "$ICONSET"
-if swift "$ROOT/Scripts/make-app-icon.swift" "$ICONSET" >/dev/null 2>&1 \
-   && command -v iconutil >/dev/null \
-   && iconutil -c icns -o "$CONTENTS/Resources/AppIcon.icns" "$ICONSET" >/dev/null 2>&1; then
-  echo "app icon generated"
+# --- App icon: bundled Assets/AppIcon.icns if present, else generated ---
+if [ -f "$ROOT/Assets/AppIcon.icns" ]; then
+  cp "$ROOT/Assets/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+  echo "app icon: Assets/AppIcon.icns"
 else
-  echo "warning: could not generate app icon (continuing without)"
+  ICONSET="$ROOT/build/AppIcon.iconset"
+  rm -rf "$ICONSET"
+  if swift "$ROOT/Scripts/make-app-icon.swift" "$ICONSET" >/dev/null 2>&1 \
+     && command -v iconutil >/dev/null \
+     && iconutil -c icns -o "$CONTENTS/Resources/AppIcon.icns" "$ICONSET" >/dev/null 2>&1; then
+    echo "app icon generated"
+  else
+    echo "warning: could not generate app icon (continuing without)"
+  fi
+  rm -rf "$ICONSET"
 fi
-rm -rf "$ICONSET"
 
 # --- Sign (inside-out: dylibs, then binary/app) ---
 echo "signing with identity: $SIGN_IDENTITY"
