@@ -118,11 +118,17 @@ phone's USB mode to **File Transfer / MTP** and unlock it before connecting.
 `Vendor/lib/arm64/kalam-seg5.dylib` relative to the working directory /
 executable, then app-bundle `Contents/Frameworks/`).
 
-The window is a single device browser — no local-disk pane. Header icon
-buttons (left to right): **Upload** (file picker, or drag files in from
-Finder / ⌘V after copying in Finder), **Download** (saves the selection
+The window is a single device browser — no local-disk pane. Actions live
+in the window toolbar (borderless symbols, customizable, and every one
+also in the File menu): **Up**, **Upload** (file picker, or drag files
+in from Finder / ⌘V after copying in Finder), **Download** (selection
 to the download folder), **Folder** (choose download folder, default
-`~/Downloads`, remembered), **Connect**, **Up**, **Refresh**.
+`~/Downloads`, remembered), **Connect**, **Refresh**. The header holds
+the device name, storage picker, and a search field that filters the
+current folder; column headings sort (click again to reverse). A
+spinner shows while connecting/browsing, and a guidance view appears
+when no device is connected or a folder is empty. Window title shows
+the connected device's name.
 Transfers run through a bottom progress bar (one at a time, queued;
 Cancel stops UI updates — Kalam has no cancel API, so a device-side
 transfer may still finish in the background). Dragging device files

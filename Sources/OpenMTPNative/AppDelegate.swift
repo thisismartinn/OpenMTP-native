@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let toolbar = NSToolbar(identifier: "OpenMTPToolbar")
         toolbar.delegate = main
         toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
+        toolbar.allowsUserCustomization = true
         window.toolbar = toolbar
         window.toolbarStyle = .unified
     }
@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About OpenMTP Native", action: nil, keyEquivalent: "")
+        appMenu.addItem(withTitle: "About OpenMTP Native", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit OpenMTP Native", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -53,6 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileItem = NSMenuItem()
         mainMenu.addItem(fileItem)
         let fileMenu = NSMenu(title: "File")
+        // Every toolbar command is also a menu command
+        // (toolbars.md › Desktop). Ellipsis = opens a panel/dialog.
+        fileMenu.addItem(withTitle: "Connect Device", action: #selector(DevicePaneViewController.handleConnect), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "Upload…", action: #selector(DevicePaneViewController.handleUploadPanel), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "Download", action: #selector(DevicePaneViewController.handleDownload), keyEquivalent: "")
+        fileMenu.addItem(withTitle: "Choose Download Folder…", action: #selector(DevicePaneViewController.handleChooseDownloadFolder), keyEquivalent: "")
+        let upItem = NSMenuItem(title: "Up Folder", action: #selector(BrowserPaneViewController.handleUp), keyEquivalent: "\u{F700}")
+        upItem.keyEquivalentModifierMask = .command
+        fileMenu.addItem(upItem)
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "New Folder", action: #selector(BrowserPaneViewController.keyNewFolder(_:)), keyEquivalent: "n")
         fileMenu.addItem(withTitle: "Rename…", action: #selector(BrowserPaneViewController.keyRename(_:)), keyEquivalent: "d")
         fileMenu.addItem(withTitle: "Refresh", action: #selector(BrowserPaneViewController.keyRefreshPanel(_:)), keyEquivalent: "r")

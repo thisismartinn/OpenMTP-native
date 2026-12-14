@@ -4,13 +4,14 @@ import MTPDomain
 
 struct PaneItem {
     var name: String
-    /// Local: filesystem path. Device: MTP path (e.g. "/DCIM").
+    /// Device: MTP path (e.g. "/DCIM").
     var path: String
     var isFolder: Bool
     var sizeText: String
     var modifiedText: String
-    /// Local panes only: the file URL to open/navigate to.
-    var localURL: URL?
+    /// Sortable values (display strings above are for the UI only).
+    var sizeBytes: Int64 = 0
+    var modified: Date?
 }
 
 /// JSON payload for in-app device→local drags.
@@ -35,8 +36,11 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     let titleLabel = NSTextField(labelWithString: "")
     let pathField = NSTextField()
     let statusLabel = NSTextField(labelWithString: "")
-    let upButton = NSButton()
-    let refreshButton = NSButton()
+    private(set) var contentScrollView: NSScrollView?
+
+    enum SortKey: String { case name, size, modified }
+    var sortKey: SortKey = .name
+    var sortAscending = true
 
     /// Set by MainViewController: enqueues a transfer with the shared coordinator.
     var transferEnqueuer: ((TransferRequest) -> Void)?
@@ -51,6 +55,9 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         button.imagePosition = .imageOnly
         button.bezelStyle = .toolbar
         button.toolTip = toolTip
+        // Icon-only controls need an explicit VoiceOver label
+        // (accessibility.md › VoiceOver / label elements appropriately).
+        button.setAccessibilityLabel(toolTip)
         if button.image == nil { button.title = toolTip }
     }
 
@@ -76,21 +83,17 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         root.translatesAutoresizingMaskIntoConstraints = false
         view = root
 
-        titleLabel.font = .boldSystemFont(ofSize: 13)
+        // Preferred text styles so text scales with the system setting
+        // (accessibility.md › Support larger text sizes).
+        titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.stringValue = paneTitle()
 
-        Self.configureIconButton(upButton, symbol: "chevron.up", toolTip: "Up one folder")
-        upButton.target = self
-        upButton.action = #selector(handleUp)
-
-        Self.configureIconButton(refreshButton, symbol: "arrow.clockwise", toolTip: "Refresh (⌘R)")
-        refreshButton.target = self
-        refreshButton.action = #selector(handleRefresh)
-
+        // Frequent actions live in the window toolbar (borderless system
+        // items, toolbars.md › Actions/Desktop), not as boxed buttons here.
         let header = NSStackView()
         header.orientation = .horizontal
-        header.spacing = 6
+        header.spacing = 10
         header.alignment = .centerY
         header.translatesAutoresizingMaskIntoConstraints = false
         header.addView(titleLabel, in: .leading)
@@ -98,11 +101,9 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         header.addView(spacer, in: .center)
         for extra in makeExtraHeaderViews() { header.addView(extra, in: .trailing) }
-        header.addView(upButton, in: .trailing)
-        header.addView(refreshButton, in: .trailing)
         root.addSubview(header)
 
-        pathField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        pathField.font = .preferredFont(forTextStyle: .callout)
         pathField.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(pathField)
 
@@ -116,9 +117,10 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .bezelBorder
+        contentScrollView = scroll
         root.addSubview(scroll)
 
-        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.font = .preferredFont(forTextStyle: .caption1)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -149,7 +151,9 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         tableView.delegate = self
         tableView.target = self
         tableView.doubleAction = #selector(handleDoubleClick)
-        tableView.rowHeight = 22
+        let bodyFont = NSFont.preferredFont(forTextStyle: .body)
+        tableView.font = bodyFont
+        tableView.rowHeight = max(22, bodyFont.boundingRectForFont.height + 6)
         tableView.usesAlternatingRowBackgroundColors = true
         tableView.allowsMultipleSelection = true
 
@@ -157,6 +161,8 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
             let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             c.title = title
             c.width = width
+            // Click-to-sort (lists-and-tables.md › Desktop).
+            c.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true)
             tableView.addTableColumn(c)
         }
         // Column widths are set manually in viewDidLayout (system
@@ -216,10 +222,43 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         return text
     }
 
-    func sortedFoldersFirst(_ items: [PaneItem]) -> [PaneItem] {
+    func tableView(_ tableView: NSTableView, sortDescriptorDidChange newDescriptors: [NSSortDescriptor]) {
+        guard let descriptor = newDescriptors.first, let key = descriptor.key,
+              let sortKey = SortKey(rawValue: key) else { return }
+        self.sortKey = sortKey
+        self.sortAscending = descriptor.ascending
+        resortItems()
+    }
+
+    /// Re-applies the current sort to `items`. Subclasses with an
+    /// unfiltered backing list override to re-filter after sorting.
+    func resortItems() {
+        items = applySort(items)
+        tableView.reloadData()
+    }
+
+    func applySort(_ items: [PaneItem]) -> [PaneItem] {
+        let ascending = sortAscending
+        let key = sortKey
+        return sortedFoldersFirst(items, key: key, ascending: ascending)
+    }
+
+    func sortedFoldersFirst(_ items: [PaneItem], key: SortKey = .name, ascending: Bool = true) -> [PaneItem] {
         items.sorted {
             if $0.isFolder != $1.isFolder { return $0.isFolder }
-            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            let cmp: ComparisonResult
+            switch key {
+            case .name:
+                cmp = $0.name.localizedStandardCompare($1.name)
+            case .size:
+                cmp = $0.sizeBytes < $1.sizeBytes ? .orderedAscending
+                    : ($0.sizeBytes > $1.sizeBytes ? .orderedDescending : .orderedSame)
+            case .modified:
+                let lhs = $0.modified ?? .distantPast
+                let rhs = $1.modified ?? .distantPast
+                cmp = lhs.compare(rhs)
+            }
+            return ascending ? cmp == .orderedAscending : cmp == .orderedDescending
         }
     }
 
@@ -370,6 +409,7 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
             icon.image = Self.icon(for: item)
             icon.contentTintColor = item.isFolder ? .controlAccentColor : .secondaryLabelColor
             let label = NSTextField(labelWithString: item.name)
+            label.font = .preferredFont(forTextStyle: .body)
             label.translatesAutoresizingMaskIntoConstraints = false
             label.lineBreakMode = .byTruncatingTail
             container.addSubview(icon)
@@ -395,6 +435,7 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
 
     static func textCell(_ string: String) -> NSView {
         let field = NSTextField(labelWithString: string)
+        field.font = .preferredFont(forTextStyle: .body)
         field.translatesAutoresizingMaskIntoConstraints = false
         field.lineBreakMode = .byTruncatingTail
         let container = NSView()

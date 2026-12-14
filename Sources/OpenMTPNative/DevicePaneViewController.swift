@@ -7,7 +7,7 @@ import MTPDomain
 /// Defaults to the in-memory mock; set `OPENMTP_USE_REAL_DEVICE=1` to talk
 /// to a real device over Kalam. In real mode a USB watcher auto-connects
 /// when a phone is plugged in and marks the pane disconnected on removal.
-final class DevicePaneViewController: BrowserPaneViewController {
+final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDelegate {
     private var session: MTPDeviceSession?
     private var storages: [MTPStorage] = []
     private var storageID: UInt32 = 0
@@ -18,11 +18,19 @@ final class DevicePaneViewController: BrowserPaneViewController {
 
     private let usbWatcher = USBDeviceWatcher()
 
-    private let connectButton = NSButton()
     private let storagePopup = NSPopUpButton()
-    private let downloadButton = NSButton()
-    private let uploadButton = NSButton()
-    private let folderButton = NSButton()
+    private let searchField = NSSearchField()
+    private let busyIndicator = NSProgressIndicator()
+    /// Unfiltered current-folder items; `items` (base) is the filtered view.
+    private var allItems: [PaneItem] = []
+
+    // Empty-state overlay (shown when disconnected or folder is empty).
+    private var emptyView: NSStackView?
+    private var emptyIcon: NSImageView?
+    private var emptyTitle: NSTextField?
+    private var emptyMessage: NSTextField?
+    private var emptyConnectButton: NSButton?
+    private var isBusy = false
 
     /// Where downloads land. Defaults to ~/Downloads (persisted).
     private(set) var downloadDirectory: URL = {
@@ -33,11 +41,12 @@ final class DevicePaneViewController: BrowserPaneViewController {
         return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
     }()
 
-    // Read by MainViewController to wire local-pane uploads / device downloads.
+    // Read by MainViewController for toolbar validation.
     var transferSession: MTPDeviceSession? { connected ? session : nil }
     var transferStorageID: UInt32 { storageID }
     var currentDevicePath: String { currentPath }
     var isConnected: Bool { connected }
+    var hasSelection: Bool { !selectedItems.isEmpty }
 
     private var useRealDevice: Bool {
         ProcessInfo.processInfo.environment["OPENMTP_USE_REAL_DEVICE"] == "1"
@@ -52,26 +61,20 @@ final class DevicePaneViewController: BrowserPaneViewController {
     override func paneTitle() -> String { "Android Device" }
 
     override func makeExtraHeaderViews() -> [NSView] {
-        Self.configureIconButton(connectButton, symbol: "link", toolTip: "Connect device")
-        connectButton.target = self
-        connectButton.action = #selector(handleConnect)
+        // Actions (upload/download/folder/connect/up/refresh) live in the
+        // window toolbar — borderless system items (toolbars.md › Actions).
+        busyIndicator.style = .spinning
+        busyIndicator.controlSize = .small
+        busyIndicator.isHidden = true
+        busyIndicator.setAccessibilityLabel("Loading")
+        searchField.placeholderString = "Search in current folder"
+        searchField.delegate = self
+        searchField.setAccessibilityLabel("Search in current folder")
+        searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
         storagePopup.target = self
         storagePopup.action = #selector(storageChanged)
         storagePopup.isHidden = true
-        Self.configureIconButton(uploadButton, symbol: "square.and.arrow.up",
-                            toolTip: "Upload files from this Mac…")
-        uploadButton.target = self
-        uploadButton.action = #selector(handleUploadPanel)
-        Self.configureIconButton(downloadButton, symbol: "square.and.arrow.down",
-                            toolTip: "Download to this Mac")
-        downloadButton.target = self
-        downloadButton.action = #selector(handleDownload)
-        downloadButton.isEnabled = false
-        Self.configureIconButton(folderButton, symbol: "folder",
-                            toolTip: "Download folder: \(downloadDirectory.path) — click to change")
-        folderButton.target = self
-        folderButton.action = #selector(handleChooseDownloadFolder)
-        return [storagePopup, uploadButton, downloadButton, folderButton, connectButton]
+        return [busyIndicator, storagePopup, searchField]
     }
 
     override func viewDidLoad() {
@@ -81,10 +84,21 @@ final class DevicePaneViewController: BrowserPaneViewController {
         statusLabel.stringValue = useRealDevice
             ? "Waiting for device — plug in your phone in File Transfer mode…"
             : "Mock device — press Connect."
+        view.window?.title = "Android Device"
+        setupEmptyState()
         connect()
 
         if useRealDevice {
             startUSBWatcher()
+        }
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        // Don't let the search field steal keyboard focus on launch;
+        // the file list is where typing (arrows, type-select) belongs.
+        if view.window?.firstResponder === searchField {
+            view.window?.makeFirstResponder(tableView)
         }
     }
 
@@ -114,11 +128,20 @@ final class DevicePaneViewController: BrowserPaneViewController {
         session = nil
         storages = []
         items = []
+        allItems = []
         titleLabel.stringValue = "Android Device"
+        view.window?.title = "Android Device"
         storagePopup.removeAllItems()
         storagePopup.isHidden = true
-        connectButton.toolTip = "Connect device"
         refreshTable(status: "Device disconnected.")
+    }
+
+    private func setBusy(_ busy: Bool) {
+        isBusy = busy
+        busyIndicator.isHidden = !busy
+        if busy { busyIndicator.startAnimation(nil) } else { busyIndicator.stopAnimation(nil) }
+        updateEmptyState()
+        view.window?.toolbar?.validateVisibleItems()
     }
 
     private func makeSession() throws -> MTPDeviceSession {
@@ -135,6 +158,7 @@ final class DevicePaneViewController: BrowserPaneViewController {
         guard !connectInFlight else { debugLog("connect() ignored: in flight"); return }
         if connected && !force { debugLog("connect() ignored: already connected"); return }
         connectInFlight = true
+        setBusy(true)
         Task { [weak self] in
             guard let self else { return }
             defer { self.connectInFlight = false }
@@ -148,7 +172,10 @@ final class DevicePaneViewController: BrowserPaneViewController {
                 let storages = try await session.fetchStorages()
                 self.debugLog("connected: \(device.displayName), storages=\(storages.count)")
                 guard let first = storages.first else {
-                    await MainActor.run { self.showStatus("Connected to \(device.displayName), but no storage found.", isError: true) }
+                    await MainActor.run {
+                        self.setBusy(false)
+                        self.showStatus("Connected to \(device.displayName), but no storage found.", isError: true)
+                    }
                     return
                 }
                 self.storages = storages
@@ -156,25 +183,32 @@ final class DevicePaneViewController: BrowserPaneViewController {
                 await MainActor.run {
                     self.connected = true
                     self.titleLabel.stringValue = device.displayName
+                    // Window title names the current content, not the app
+                    // (toolbars.md › Titles).
+                    self.view.window?.title = device.displayName
                     self.storagePopup.removeAllItems()
                     for s in storages { self.storagePopup.addItem(withTitle: s.displayName) }
                     self.storagePopup.isHidden = storages.count < 2
-                    self.connectButton.toolTip = "Reconnect device"
                 }
                 try await self.walk(to: "/")
             } catch {
                 self.debugLog("connection failed: \(error.localizedDescription)")
                 await MainActor.run { [weak self] in
-                    self?.connected = false
-                    self?.titleLabel.stringValue = "Android Device"
-                    self?.showStatus("Connection failed: \(error.localizedDescription)", isError: true)
+                    guard let self else { return }
+                    self.connected = false
+                    self.titleLabel.stringValue = "Android Device"
+                    self.view.window?.title = "Android Device"
+                    self.setBusy(false)
+                    self.showStatus("Connection failed: \(error.localizedDescription)", isError: true)
+                    self.updateEmptyState()
                 }
             }
         }
     }
 
-    func walk(to path: String) async throws {
+    func walk(to path: String, keepSearch: Bool = false) async throws {
         guard let session else { return }
+        await MainActor.run { self.setBusy(true) }
         let entries = try await session.walk(storageID: storageID, path: path, skipHidden: true)
         let formatter = DateFormatter()
         formatter.dateStyle = .short
@@ -184,15 +218,109 @@ final class DevicePaneViewController: BrowserPaneViewController {
             return PaneItem(
                 name: e.name, path: e.path, isFolder: e.isFolder,
                 sizeText: ByteCountFormatter.string(fromByteCount: e.size, countStyle: .binary),
-                modifiedText: modified, localURL: nil)
+                modifiedText: modified, sizeBytes: e.size, modified: e.modifiedDate)
         }
         debugLog("walk(\(path)) -> \(loaded.count) entries")
         await MainActor.run { [weak self] in
             guard let self else { return }
             self.currentPath = path
             self.pathField.stringValue = path
-            self.items = self.sortedFoldersFirst(loaded)
+            self.allItems = self.applySort(loaded)
+            if !keepSearch { self.searchField.stringValue = "" }
+            self.applyFilter()
+            self.setBusy(false)
             self.refreshTable()
+        }
+    }
+
+    override func resortItems() {
+        allItems = applySort(allItems)
+        applyFilter()
+    }
+
+    private func applyFilter() {
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            items = allItems
+        } else {
+            items = allItems.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSSearchField, field === searchField else { return }
+        applyFilter()
+        refreshTable()
+    }
+
+    /// Empty/disconnected guidance shown in place of the table
+    /// (loading/feedback: show something immediately, invite the next action).
+    private func setupEmptyState() {
+        let icon = NSImageView()
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.contentTintColor = .secondaryLabelColor
+        icon.symbolConfiguration = .init(pointSize: 44, weight: .regular)
+        icon.image = NSImage(systemSymbolName: "iphone.slash", accessibilityDescription: nil)
+        icon.setAccessibilityLabel("No device connected")
+
+        let title = NSTextField(labelWithString: "No device connected")
+        title.font = .preferredFont(forTextStyle: .title3)
+        title.alignment = .center
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let message = NSTextField(wrappingLabelWithString:
+            "Plug in your Android phone, unlock it, and set USB to File Transfer. Then connect.")
+        message.font = .preferredFont(forTextStyle: .callout)
+        message.textColor = .secondaryLabelColor
+        message.alignment = .center
+        message.translatesAutoresizingMaskIntoConstraints = false
+        message.widthAnchor.constraint(lessThanOrEqualToConstant: 380).isActive = true
+
+        let button = NSButton(title: "Connect", target: self, action: #selector(handleConnect))
+        button.bezelStyle = .rounded
+        button.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView(views: [icon, title, message, button])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.isHidden = true
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+        emptyView = stack
+        emptyIcon = icon
+        emptyTitle = title
+        emptyMessage = message
+        emptyConnectButton = button
+    }
+
+    private func updateEmptyState() {
+        guard let emptyView, let emptyTitle, let emptyMessage, let emptyConnectButton,
+              let contentScrollView else { return }
+        if !connected && !isBusy {
+            emptyIcon?.image = NSImage(systemSymbolName: "iphone.slash", accessibilityDescription: nil)
+            emptyTitle.stringValue = "No device connected"
+            emptyMessage.stringValue = "Plug in your Android phone, unlock it, and set USB to File Transfer. Then connect."
+            emptyConnectButton.isHidden = false
+            emptyView.isHidden = false
+            contentScrollView.isHidden = true
+        } else if connected && !isBusy && items.isEmpty {
+            emptyIcon?.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+            emptyTitle.stringValue = searchField.stringValue.isEmpty
+                ? "This folder is empty" : "No matches"
+            emptyMessage.stringValue = searchField.stringValue.isEmpty
+                ? "Upload files with the Upload button, or drag files in from Finder."
+                : "Nothing in this folder matches your search."
+            emptyConnectButton.isHidden = true
+            emptyView.isHidden = false
+            contentScrollView.isHidden = true
+        } else {
+            emptyView.isHidden = true
+            contentScrollView.isHidden = false
         }
     }
 
@@ -201,8 +329,11 @@ final class DevicePaneViewController: BrowserPaneViewController {
         let path = currentPath
         Task { [weak self] in
             guard let self else { return }
-            do { try await self.walk(to: path) }
-            catch { await MainActor.run { self.showStatus("Refresh failed: \(error.localizedDescription)", isError: true) } }
+            do { try await self.walk(to: path, keepSearch: true) }
+            catch { await MainActor.run {
+                self.setBusy(false)
+                self.showStatus("Refresh failed: \(error.localizedDescription)", isError: true)
+            } }
         }
     }
 
@@ -221,7 +352,10 @@ final class DevicePaneViewController: BrowserPaneViewController {
         Task { [weak self] in
             guard let self else { return }
             do { try await self.walk(to: path) }
-            catch { await MainActor.run { self.showStatus("Open failed: \(error.localizedDescription)", isError: true) } }
+            catch { await MainActor.run {
+                self.setBusy(false)
+                self.showStatus("Open failed: \(error.localizedDescription)", isError: true)
+            } }
         }
     }
 
@@ -233,14 +367,14 @@ final class DevicePaneViewController: BrowserPaneViewController {
     }
 
     override func selectionChanged() {
-        downloadButton.isEnabled = connected && !selectedItems.isEmpty
-        uploadButton.isEnabled = connected
+        view.window?.toolbar?.validateVisibleItems()
     }
 
     override func refreshTable(status: String? = nil) {
         super.refreshTable(status: status)
         if status != nil { statusLabel.textColor = .secondaryLabelColor }
         selectionChanged()
+        updateEmptyState()
     }
 
     // MARK: Downloads
@@ -290,8 +424,6 @@ final class DevicePaneViewController: BrowserPaneViewController {
             guard let self, response == .OK, let url = panel.url else { return }
             self.downloadDirectory = url
             UserDefaults.standard.set(url.path, forKey: "OpenMTPNative.downloadFolder")
-            Self.configureIconButton(self.folderButton, symbol: "folder",
-                toolTip: "Download folder: \(url.path) — click to change")
             self.showStatus("Download folder: \(url.path)")
         }
     }

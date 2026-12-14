@@ -19,6 +19,10 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
 
     private static let connectItemID = NSToolbarItem.Identifier("connect")
     private static let refreshItemID = NSToolbarItem.Identifier("refreshAll")
+    private static let uploadItemID = NSToolbarItem.Identifier("upload")
+    private static let downloadItemID = NSToolbarItem.Identifier("download")
+    private static let folderItemID = NSToolbarItem.Identifier("downloadFolder")
+    private static let upItemID = NSToolbarItem.Identifier("up")
 
     override func loadView() {
         let root = NSView()
@@ -128,7 +132,21 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, Self.connectItemID, Self.refreshItemID]
+        [.flexibleSpace, Self.upItemID, Self.uploadItemID, Self.downloadItemID,
+         Self.folderItemID, Self.connectItemID, Self.refreshItemID]
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        switch item.itemIdentifier {
+        case Self.uploadItemID:
+            return devicePane.isConnected
+        case Self.downloadItemID:
+            return devicePane.isConnected && devicePane.hasSelection
+        case Self.upItemID:
+            return devicePane.isConnected && devicePane.currentDevicePath != "/"
+        default:
+            return true
+        }
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -155,8 +173,41 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             item.target = self
             item.action = #selector(toolbarRefreshAll)
             return item
+        case Self.uploadItemID:
+            return makeToolbarItem(itemIdentifier, label: "Upload",
+                                   symbol: "square.and.arrow.up",
+                                   toolTip: "Upload files from this Mac…",
+                                   target: devicePane, action: #selector(DevicePaneViewController.handleUploadPanel))
+        case Self.downloadItemID:
+            return makeToolbarItem(itemIdentifier, label: "Download",
+                                   symbol: "square.and.arrow.down",
+                                   toolTip: "Download selection to this Mac",
+                                   target: devicePane, action: #selector(DevicePaneViewController.handleDownload))
+        case Self.folderItemID:
+            return makeToolbarItem(itemIdentifier, label: "Download Folder",
+                                   symbol: "folder",
+                                   toolTip: "Choose Download Folder…",
+                                   target: devicePane, action: #selector(DevicePaneViewController.handleChooseDownloadFolder))
+        case Self.upItemID:
+            return makeToolbarItem(itemIdentifier, label: "Up",
+                                   symbol: "chevron.up",
+                                   toolTip: "Up one folder",
+                                   target: devicePane, action: #selector(BrowserPaneViewController.handleUp))
         default:
             return nil
         }
+    }
+
+    private func makeToolbarItem(_ identifier: NSToolbarItem.Identifier, label: String,
+                                 symbol: String, toolTip: String,
+                                 target: AnyObject?, action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.paletteLabel = label
+        item.toolTip = toolTip
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.target = target
+        item.action = action
+        return item
     }
 }
