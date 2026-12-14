@@ -133,10 +133,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        // Uniform system spacing between items: fixed .space separators
-        // made some gaps visibly larger than others. Search trails last
-        // (Finder pattern); grouping is by adjacent related actions.
-        [Self.upItemID, .flexibleSpace, Self.uploadItemID, Self.downloadItemID,
+        // Plain adjacent items with system-uniform spacing. (A
+        // .flexibleSpace or .space here renders as an irregular extra
+        // gap in the unified toolbar; grouping is by adjacency only.)
+        // Search trails last, Finder-style.
+        [Self.upItemID, Self.uploadItemID, Self.downloadItemID,
          Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.searchItemID]
     }
 
@@ -164,9 +165,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             item.label = "Connect Device"
             item.paletteLabel = "Connect Device"
             item.toolTip = "Connect to the Android device (mock only if OPENMTP_USE_MOCK_DEVICE=1)"
-            item.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: "Connect Device")
-            item.minSize = NSSize(width: 32, height: 28)
-            item.maxSize = NSSize(width: 32, height: 28)
+            item.image = Self.toolbarSymbol("iphone", "Connect Device")
             item.target = self
             item.action = #selector(toolbarConnectDevice)
             return item
@@ -175,9 +174,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             item.label = "Refresh"
             item.paletteLabel = "Refresh"
             item.toolTip = "Refresh the device pane"
-            item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh")
-            item.minSize = NSSize(width: 32, height: 28)
-            item.maxSize = NSSize(width: 32, height: 28)
+            item.image = Self.toolbarSymbol("arrow.clockwise", "Refresh")
             item.target = self
             item.action = #selector(toolbarRefreshAll)
             return item
@@ -231,6 +228,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         }
     }
 
+    private static func toolbarSymbol(_ name: String, _ label: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: label)?
+            .withSymbolConfiguration(.init(pointSize: 17, weight: .medium))
+    }
+
     private func makeToolbarItem(_ identifier: NSToolbarItem.Identifier, label: String,
                                  symbol: String, toolTip: String,
                                  target: AnyObject?, action: Selector) -> NSToolbarItem {
@@ -238,11 +240,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         item.label = label
         item.paletteLabel = label
         item.toolTip = toolTip
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        // Uniform item widths keep glyph centers evenly spaced even
-        // though individual symbols have different optical widths.
-        item.minSize = NSSize(width: 32, height: 28)
-        item.maxSize = NSSize(width: 32, height: 28)
+        item.image = Self.toolbarSymbol(symbol, label)
         item.target = target
         item.action = action
         return item
