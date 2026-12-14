@@ -13,14 +13,17 @@ lightweight, fast, and simple where the original uses Electron.
 
 ## Status
 
-🚧 **In development — Phase 1 of 6 complete**
+🚧 **In development — Phases 0–3 of 6 complete**
 
 - [x] Phase 0 — Repo created, upstream cloned locally as reference
 - [x] Phase 1 — Kalam kernel builds and `dlopen`s on macOS 27 (arm64);
       verified end-to-end against a real device (Nothing A069P, MTP mode)
       via `Scripts/kalam-probe.c`: Initialize → FetchStorages → Walk("/") → Dispose
-- [ ] Phase 2 — Swift ↔ Kalam FFI bridge (`async`/`await` over C callbacks)
-- [ ] Phase 3 — AppKit shell: split-pane browser (local ↔ device) with mock device
+- [x] Phase 2 — Swift ↔ Kalam FFI bridge (`async`/`await` over C callbacks);
+      `kalam-swift-probe` CLI and 10 unit tests pass against real-device JSON fixtures
+- [x] Phase 3 — AppKit shell: split-pane browser (local ↔ device);
+      verified launching in both mock mode and real-device mode
+      (`OPENMTP_USE_REAL_DEVICE=1`, Nothing A069P root listing = 16 entries)
 - [ ] Phase 4 — Real device support (USB hotplug, storage picker)
 - [ ] Phase 5 — Transfers: upload/download >4 GB, drag & drop, file operations
 - [ ] Phase 6 — Packaging: signed `.app`/`.dmg`, CI, docs
@@ -68,6 +71,26 @@ Verified on macOS 27.3 / Apple Silicon: the dylib `dlopen`s cleanly and
 exports all 11 FFI symbols. Built artifacts under `Vendor/lib/` are
 git-ignored; the Go source they are built from is vendored in
 `Vendor/kalam-src/` with provenance (see [NOTICE.md](NOTICE.md)).
+
+## Building & running the app
+
+```sh
+./Scripts/build-kalam.sh                 # once: builds Vendor/lib/arm64/*.dylib
+swift test                               # unit tests (fixtures + mock session)
+
+swift run kalam-swift-probe              # Phase 2 CLI: print device root listing
+
+swift build --product OpenMTPNative      # build the app
+./.build/debug/OpenMTPNative             # mock device (no phone needed)
+OPENMTP_USE_REAL_DEVICE=1 OPENMTP_DEBUG=1 ./.build/debug/OpenMTPNative
+                                         # real device via Kalam; debug logs to stderr
+```
+
+The device pane auto-connects on launch; **Connect/Reconnect** and the
+toolbar button retry. Set the phone's USB mode to **File Transfer / MTP**
+and unlock it before connecting. `KALAM_DYLIB` overrides the dylib search
+path (default: `Vendor/lib/arm64/kalam-seg5.dylib` relative to the working
+directory / executable, then app-bundle `Contents/Frameworks/`).
 
 ## Using it (once built)
 
