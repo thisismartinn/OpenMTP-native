@@ -22,8 +22,14 @@ public struct DeviceHardwareInfo: Sendable, Equatable {
     }
 
     public var displayName: String {
-        let name = [manufacturer, model].filter { !$0.isEmpty }.joined(separator: " ")
-        return name.isEmpty ? usbProduct : name
+        let manu = manufacturer.trimmingCharacters(in: .whitespaces)
+        let mod = model.trimmingCharacters(in: .whitespaces)
+        if manu.isEmpty { return mod.isEmpty ? usbProduct : mod }
+        if mod.isEmpty { return manu }
+        // Avoid "Xiaomi Xiaomi 17 Ultra…": many phones report the
+        // manufacturer already as a prefix of the model string.
+        if mod.lowercased().hasPrefix(manu.lowercased()) { return mod }
+        return "\(manu) \(mod)"
     }
 }
 

@@ -88,6 +88,9 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.stringValue = paneTitle()
+        // The window title already shows the device name (Finder-style);
+        // a pane title would just duplicate it. Keep it hidden always.
+        titleLabel.isHidden = true
 
         // Frequent actions live in the window toolbar (borderless system
         // items, toolbars.md › Actions/Desktop), not as boxed buttons here.
@@ -96,7 +99,9 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         header.spacing = 10
         header.alignment = .centerY
         header.translatesAutoresizingMaskIntoConstraints = false
-        header.addView(titleLabel, in: .leading)
+        // titleLabel is deliberately not added: the window title already
+        // names the device, and an all-hidden stack needs the explicit
+        // height below to anchor the path field/scroll view correctly.
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         header.addView(spacer, in: .center)
@@ -127,6 +132,7 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         root.addSubview(statusLabel)
 
         NSLayoutConstraint.activate([
+            header.heightAnchor.constraint(equalToConstant: 28),
             header.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
@@ -211,6 +217,9 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     func refreshTable(status: String? = nil) {
         tableView.reloadData()
         layoutColumns()
+        // Normal refresh text is never an error: always reset color
+        // (a previous showStatus(isError: true) used to stick red).
+        statusLabel.textColor = .secondaryLabelColor
         statusLabel.stringValue = status ?? defaultStatusText()
         selectionChanged()
     }

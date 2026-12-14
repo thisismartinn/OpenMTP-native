@@ -16,6 +16,9 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private let cancelButton = NSButton()
     private let dismissButton = NSButton()
     private var barHeightConstraint: NSLayoutConstraint?
+    private var searchToolbarItem: NSToolbarItem?
+    private var searchCollapsedView: NSView?
+    private var searchExpandedView: NSView?
 
     private static let connectItemID = NSToolbarItem.Identifier("connect")
     private static let refreshItemID = NSToolbarItem.Identifier("refreshAll")
@@ -111,6 +114,9 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         // hide them (not just disable) in the disconnected empty state.
         devicePane.onConnectionStateChanged = { [weak self] connected in
             self?.applyToolbarVisibility(connected)
+        }
+        devicePane.onSearchEscape = { [weak self] in
+            self?.collapseSearch()
         }
         applyToolbarVisibility(false)
     }
@@ -225,30 +231,16 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
                                    toolTip: "Up one folder",
                                    target: devicePane, action: #selector(BrowserPaneViewController.handleUp))
         case Self.searchItemID:
+            // Finder-style: a magnifier button that expands into a full
+            // search field when clicked (Esc collapses it again).
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Search"
             item.paletteLabel = "Search"
             item.toolTip = "Search in current folder"
-            // Center the field vertically in a container: a bare
-            // NSSearchField as item.view sits low relative to the
-            // icon items' center line.
-            let container = NSView()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            let field = devicePane.makeSearchField()
-            field.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(field)
-            // 16pt leading inset: separates search from the preceding
-            // item by roughly the same edge gap as between icon items
-            // (bare adjacent placement looked crowded against Refresh).
-            NSLayoutConstraint.activate([
-                field.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-                field.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                field.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-                field.heightAnchor.constraint(equalToConstant: 28),
-                container.widthAnchor.constraint(greaterThanOrEqualToConstant: 186),
-            ])
-            item.view = container
-            item.minSize = NSSize(width: 186, height: 28)
+            searchToolbarItem = item
+            item.view = collapsedSearchView()
+            item.minSize = NSSize(width: 34, height: 28)
+            item.maxSize = NSSize(width: 34, height: 28)
             return item
         case .space:
             return NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -270,8 +262,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         item.paletteLabel = label
         item.toolTip = toolTip
         // Fixed-width custom view: a borderless symbol button centered
-        // in a 40x28 container gives uniform spacing that system
-        // image items + separators don't provide reliably.
+        // in a 34x28 container gives uniform, Finder-tight spacing
+        // that system image items + separators don't provide reliably.
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         let button = NSButton()
@@ -285,14 +277,77 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         button.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(button)
         NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: 40),
+            container.widthAnchor.constraint(equalToConstant: 34),
             container.heightAnchor.constraint(equalToConstant: 28),
             button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
         ])
         item.view = container
-        item.minSize = NSSize(width: 40, height: 28)
-        item.maxSize = NSSize(width: 40, height: 28)
+        item.minSize = NSSize(width: 34, height: 28)
+        item.maxSize = NSSize(width: 34, height: 28)
         return item
+    }
+
+    // MARK: Finder-style expanding search
+
+    private func collapsedSearchView() -> NSView {
+        if let searchCollapsedView { return searchCollapsedView }
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        let button = NSButton()
+        button.image = Self.toolbarSymbol("magnifyingglass", "Search")
+        button.imagePosition = .imageOnly
+        button.isBordered = false
+        button.toolTip = "Search in current folder"
+        button.setAccessibilityLabel("Search")
+        button.target = self
+        button.action = #selector(expandSearch)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(button)
+        NSLayoutConstraint.activate([
+            container.widthAnchor.constraint(equalToConstant: 34),
+            container.heightAnchor.constraint(equalToConstant: 28),
+            button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        ])
+        searchCollapsedView = container
+        return container
+    }
+
+    private func expandedSearchView() -> NSView {
+        if let searchExpandedView { return searchExpandedView }
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        let field = devicePane.makeSearchField()
+        field.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(field)
+        // Leading inset separates the field from the preceding item;
+        // the field is vertically centered on the icon row.
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
+            field.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            field.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            field.heightAnchor.constraint(equalToConstant: 28),
+            container.widthAnchor.constraint(equalToConstant: 260),
+        ])
+        searchExpandedView = container
+        return container
+    }
+
+    @objc private func expandSearch() {
+        guard let item = searchToolbarItem else { return }
+        item.view = expandedSearchView()
+        item.minSize = NSSize(width: 260, height: 28)
+        item.maxSize = NSSize(width: 260, height: 28)
+        view.window?.makeFirstResponder(devicePane.makeSearchField())
+    }
+
+    private func collapseSearch() {
+        devicePane.clearSearchAndCollapse()
+        guard let item = searchToolbarItem else { return }
+        item.view = collapsedSearchView()
+        item.minSize = NSSize(width: 34, height: 28)
+        item.maxSize = NSSize(width: 34, height: 28)
+        view.window?.makeFirstResponder(devicePane.tableView)
     }
 }

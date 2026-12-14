@@ -101,6 +101,23 @@ final class KalamBridgeTests: XCTestCase {
         XCTAssertTrue(json.contains(#""fullPath":"/old.txt""#), json)
     }
 
+    func testDisplayNameDedupesManufacturerPrefix() {
+        // Real Xiaomi reporting: manufacturer "Xiaomi",
+        // model "Xiaomi 17 Ultra by Leica" must not become
+        // "Xiaomi Xiaomi 17 Ultra by Leica".
+        let xiaomi = DeviceHardwareInfo(
+            manufacturer: "Xiaomi", model: "Xiaomi 17 Ultra by Leica",
+            deviceVersion: "1.0", serialNumber: "X", vendorID: 0x2717,
+            productID: 0, usbProduct: "Xiaomi")
+        XCTAssertEqual(xiaomi.displayName, "Xiaomi 17 Ultra by Leica")
+
+        let nothing = DeviceHardwareInfo(
+            manufacturer: "Nothing", model: "A069P",
+            deviceVersion: "1.0", serialNumber: "N", vendorID: 6353,
+            productID: 20194, usbProduct: "KERA-QRD_SN:6920874D")
+        XCTAssertEqual(nothing.displayName, "Nothing A069P")
+    }
+
     // MARK: Mock session end-to-end (in-memory, no hardware)
 
     func testMockSessionWalkMakeRenameDelete() async throws {

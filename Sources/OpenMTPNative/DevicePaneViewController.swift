@@ -297,6 +297,24 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         refreshTable()
     }
 
+    /// Set by MainViewController: Esc in the expanded search field
+    /// collapses it back to the magnifier button.
+    var onSearchEscape: (() -> Void)?
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation) {
+            onSearchEscape?()
+            return true
+        }
+        return false
+    }
+
+    func clearSearchAndCollapse() {
+        searchField.stringValue = ""
+        applyFilter()
+        refreshTable()
+    }
+
     /// Empty/disconnected guidance shown in place of the table
     /// (loading/feedback: show something immediately, invite the next action).
     private func setupEmptyState() {
@@ -345,11 +363,11 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     private func updateEmptyState() {
         guard let emptyView, let emptyTitle, let emptyMessage, let emptyConnectButton,
               let contentScrollView else { return }
-        // Pane title duplicates the window title and the path field is
-        // meaningless without a device: hide both while disconnected.
-        // The status line repeats the empty-state message: hide it too
-        // whenever the empty view is showing.
-        titleLabel.isHidden = !connected
+        // Pane title always duplicates the window title (hidden in
+        // loadView). The path field is meaningless without a device,
+        // and the status line repeats the empty-state message: hide
+        // both while disconnected / empty.
+        titleLabel.isHidden = true
         pathField.isHidden = !connected
         if !connected && !isBusy {
             emptyIcon?.image = NSImage(systemSymbolName: "iphone.slash", accessibilityDescription: nil)
