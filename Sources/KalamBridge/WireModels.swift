@@ -201,6 +201,22 @@ enum KalamWire {
         return data
     }
 
+    /// Like unwrap, but a null `data` means an empty list, not an error.
+    /// Kalam returns `data: null` for empty folders (nil slice marshals
+    /// to null), which previously surfaced as a bogus "invalid response".
+    static func unwrapArray<T: Decodable>(_ type: [T].Type, fromJSON json: String) throws -> [T] {
+        let envelope: KalamEnvelope<[T]>
+        do {
+            envelope = try JSONDecoder().decode(KalamEnvelope<[T]>.self, from: Data(json.utf8))
+        } catch {
+            throw MTPError.invalidResponse("could not decode Kalam envelope: \(error)")
+        }
+        if !envelope.error.isEmpty || !envelope.errorType.isEmpty {
+            throw MTPError.kalam(type: envelope.errorType, message: envelope.error)
+        }
+        return envelope.data ?? []
+    }
+
     static func unwrapBool(fromJSON json: String) throws {
         _ = try unwrap(Bool.self, fromJSON: json)
     }

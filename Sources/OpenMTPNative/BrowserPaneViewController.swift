@@ -27,6 +27,10 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     let pathField = NSTextField()
     let statusLabel = NSTextField(labelWithString: "")
     private(set) var contentScrollView: NSScrollView?
+    /// Busy spinner overlaid at the path row's trailing edge. Kept out
+    /// of the header stack so navigation (busy on/off) never changes
+    /// header height and flashes the layout.
+    let busyIndicator = NSProgressIndicator()
     private var headerHeightConstraint: NSLayoutConstraint?
 
     /// Collapses the header row to zero height when it has nothing to
@@ -109,6 +113,13 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         pathField.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(pathField)
 
+        busyIndicator.style = .spinning
+        busyIndicator.controlSize = .small
+        busyIndicator.isHidden = true
+        busyIndicator.setAccessibilityLabel("Loading")
+        busyIndicator.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(busyIndicator)
+
         configureTable()
         tableView.registerForDraggedTypes([.fileURL])
 
@@ -139,6 +150,11 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
             pathField.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
             pathField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             pathField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+
+            busyIndicator.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
+            busyIndicator.centerYAnchor.constraint(equalTo: pathField.centerYAnchor),
+            busyIndicator.widthAnchor.constraint(equalToConstant: 16),
+            busyIndicator.heightAnchor.constraint(equalToConstant: 16),
 
             scroll.topAnchor.constraint(equalTo: pathField.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),

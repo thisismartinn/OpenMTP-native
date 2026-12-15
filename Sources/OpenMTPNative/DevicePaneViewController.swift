@@ -22,7 +22,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
 
     private let storagePopup = NSPopUpButton()
     private let searchField = NSSearchField()
-    private let busyIndicator = NSProgressIndicator()
+    // busyIndicator now lives in BrowserPaneViewController (path-row overlay).
     /// Unfiltered current-folder items; `items` (base) is the filtered view.
     private var allItems: [PaneItem] = []
 
@@ -80,14 +80,10 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     override func makeExtraHeaderViews() -> [NSView] {
         // Actions (upload/download/folder/connect/up/refresh) live in the
         // window toolbar — borderless system items (toolbars.md › Actions).
-        busyIndicator.style = .spinning
-        busyIndicator.controlSize = .small
-        busyIndicator.isHidden = true
-        busyIndicator.setAccessibilityLabel("Loading")
         storagePopup.target = self
         storagePopup.action = #selector(storageChanged)
         storagePopup.isHidden = true
-        return [busyIndicator, storagePopup]
+        return [storagePopup]
     }
 
     /// The search field lives in the window toolbar (Finder pattern —
@@ -376,9 +372,11 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         // both while disconnected / empty.
         titleLabel.isHidden = true
         pathField.isHidden = !connected
-        // Header row (spinner + storage picker) only earns its height
-        // when one of them is actually visible.
-        updateHeaderVisibility(showingContent: isBusy || !storagePopup.isHidden)
+        // Header row earns its height only for the storage picker
+        // (multi-storage devices). Busy state no longer toggles it:
+        // the spinner overlays the path row, so navigation causes
+        // no layout shift/flash.
+        updateHeaderVisibility(showingContent: !storagePopup.isHidden)
         if !connected && !isBusy {
             emptyIcon?.image = NSImage(systemSymbolName: "iphone.slash", accessibilityDescription: nil)
             emptyTitle.stringValue = "No device connected"

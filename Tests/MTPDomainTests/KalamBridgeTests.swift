@@ -71,6 +71,19 @@ final class KalamBridgeTests: XCTestCase {
         }
     }
 
+    func testNullDataEnvelopeDecodesAsEmptyArray() throws {
+        // Empty folders: Kalam marshals a nil slice as data:null with
+        // no error. This previously threw "envelope has no data".
+        let entries: [WireEntry] = try KalamWire.unwrapArray(
+            [WireEntry].self,
+            fromJSON: #"{"errorType":"","error":"","data":null}"#)
+        XCTAssertEqual(entries.count, 0)
+        let storages: [WireStorageData] = try KalamWire.unwrapArray(
+            [WireStorageData].self,
+            fromJSON: #"{"errorType":"","error":"","data":null}"#)
+        XCTAssertEqual(storages.count, 0)
+    }
+
     func testSuccessBoolEnvelopeUnwraps() throws {
         XCTAssertNoThrow(try KalamWire.unwrapBool(
             fromJSON: #"{"errorType":"","error":"","data":true}"#))

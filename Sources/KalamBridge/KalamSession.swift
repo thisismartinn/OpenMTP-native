@@ -26,7 +26,7 @@ public final class KalamSession: MTPDeviceSession, @unchecked Sendable {
     }
 
     public func fetchStorages() async throws -> [MTPStorage] {
-        let wire: [WireStorageData] = try KalamWire.unwrap(
+        let wire: [WireStorageData] = try KalamWire.unwrapArray(
             [WireStorageData].self, fromJSON: try await client.fetchStorages())
         return wire.map {
             MTPStorage(id: $0.sid, description: $0.info.storageDescription,
@@ -41,7 +41,7 @@ public final class KalamSession: MTPDeviceSession, @unchecked Sendable {
     public func walk(storageID: UInt32, path: String, skipHidden: Bool) async throws -> [MTPEntry] {
         let input = WireWalkInput(storageId: storageID, fullPath: path, recursive: false,
                                   skipDisallowedFiles: false, skipHiddenFiles: skipHidden)
-        let wire: [WireEntry] = try KalamWire.unwrap(
+        let wire: [WireEntry] = try KalamWire.unwrapArray(
             [WireEntry].self, fromJSON: try await client.walk(json: KalamWire.encodeJSON(input)))
         return wire.map {
             MTPEntry(id: $0.objectID, name: $0.name, path: $0.path, parentPath: $0.parentPath,
@@ -70,7 +70,7 @@ public final class KalamSession: MTPDeviceSession, @unchecked Sendable {
 
     public func fileExists(storageID: UInt32, paths: [String]) async throws -> [FileExistence] {
         let input = WireFilesInput(storageId: storageID, files: paths)
-        let wire: [WireFileExists] = try KalamWire.unwrap(
+        let wire: [WireFileExists] = try KalamWire.unwrapArray(
             [WireFileExists].self, fromJSON: try await client.fileExists(json: KalamWire.encodeJSON(input)))
         return wire.map { FileExistence(path: $0.fullpath, exists: $0.exists) }
     }
