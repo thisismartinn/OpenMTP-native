@@ -58,6 +58,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     private var history: [String] = ["/"]
     private var historyIndex = 0
     var canGoBack: Bool { historyIndex > 0 }
+    var canGoForward: Bool { historyIndex < history.count - 1 }
 
     // Read by MainViewController for toolbar validation.
     var transferSession: MTPDeviceSession? { connected ? session : nil }
@@ -437,6 +438,12 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     @objc func handleBack() {
         guard connected, historyIndex > 0 else { return }
         historyIndex -= 1
+        navigate(to: history[historyIndex], pushHistory: false)
+    }
+
+    @objc func handleForward() {
+        guard connected, historyIndex < history.count - 1 else { return }
+        historyIndex += 1
         navigate(to: history[historyIndex], pushHistory: false)
     }
 

@@ -59,9 +59,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenu.addItem(withTitle: "Upload…", action: #selector(DevicePaneViewController.handleUploadPanel), keyEquivalent: "")
         fileMenu.addItem(withTitle: "Download", action: #selector(DevicePaneViewController.handleDownload), keyEquivalent: "")
         fileMenu.addItem(withTitle: "Choose Download Folder…", action: #selector(DevicePaneViewController.handleChooseDownloadFolder), keyEquivalent: "")
-        let upItem = NSMenuItem(title: "Up Folder", action: #selector(BrowserPaneViewController.handleUp), keyEquivalent: "\u{F700}")
-        upItem.keyEquivalentModifierMask = .command
-        fileMenu.addItem(upItem)
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "New Folder", action: #selector(BrowserPaneViewController.keyNewFolder(_:)), keyEquivalent: "n")
         fileMenu.addItem(withTitle: "Rename…", action: #selector(BrowserPaneViewController.keyRename(_:)), keyEquivalent: "d")
@@ -69,6 +66,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Delete", action: #selector(BrowserPaneViewController.keyDelete(_:)), keyEquivalent: "\u{7f}")
         fileItem.submenu = fileMenu
+
+        let goItem = NSMenuItem()
+        mainMenu.addItem(goItem)
+        let goMenu = NSMenu(title: "Go")
+        goMenu.addItem(withTitle: "Back", action: #selector(DevicePaneViewController.handleBack), keyEquivalent: "[")
+        goMenu.addItem(withTitle: "Forward", action: #selector(DevicePaneViewController.handleForward), keyEquivalent: "]")
+        goMenu.addItem(.separator())
+        let upItem = NSMenuItem(title: "Up Folder", action: #selector(BrowserPaneViewController.handleUp), keyEquivalent: "\u{F700}")
+        goMenu.addItem(upItem)
+        goItem.submenu = goMenu
 
         let editItem = NSMenuItem()
         mainMenu.addItem(editItem)

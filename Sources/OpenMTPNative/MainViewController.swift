@@ -29,6 +29,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private static let searchItemID = NSToolbarItem.Identifier("search")
     private static let deleteItemID = NSToolbarItem.Identifier("delete")
     private static let backItemID = NSToolbarItem.Identifier("back")
+    private static let forwardItemID = NSToolbarItem.Identifier("forward")
 
     override func loadView() {
         let root = NSView()
@@ -124,15 +125,17 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             self?.collapseSearch()
         }
         devicePane.onPathChanged = { [weak self] in
-            self?.updateBackVisibility()
+            self?.updateNavigationVisibility()
         }
         applyToolbarVisibility(false)
     }
 
     private func applyToolbarVisibility(_ connected: Bool) {
         guard let toolbar = view.window?.toolbar else { return }
+        // Back/Forward are managed separately below (leading edge);
+        // excluding them here preserves their initial leading placement.
         let actionIDs: Set<NSToolbarItem.Identifier> = [
-            Self.upItemID, Self.backItemID, Self.uploadItemID, Self.downloadItemID, Self.deleteItemID,
+            Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.deleteItemID,
             Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.searchItemID,
         ]
         // NSToolbarItem.isVisible is read-only; visibility is managed by
@@ -154,29 +157,42 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             }
         }
         toolbar.validateVisibleItems()
-        updateBackVisibility()
+        updateNavigationVisibility()
     }
 
-    /// Back only appears (at the leading edge) when there is history.
-    private func updateBackVisibility() {
+    /// Back/Forward sit at the leading edge (indices 0/1, like Finder's
+    /// pill before the title) and appear only when usable: Back when
+    /// history exists behind, Forward when ahead. Managed separately
+    /// from the trailing action rebuild above so their leading
+    /// placement survives connect/disconnect cycles.
+    private func updateNavigationVisibility() {
         guard let toolbar = view.window?.toolbar else { return }
-        let needed = devicePane.isConnected && devicePane.canGoBack
-        func backIndex() -> Int? {
-            toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.backItemID })
-        }
-        if needed {
-            if let idx = backIndex() {
-                if idx != 0 {
-                    toolbar.removeItem(at: idx)
-                    toolbar.insertItem(withItemIdentifier: Self.backItemID, at: 0)
+        func removeItem(_ id: NSToolbarItem.Identifier) {
+            var index = 0
+            while index < toolbar.items.count {
+                if toolbar.items[index].itemIdentifier == id {
+                    toolbar.removeItem(at: index)
+                } else {
+                    index += 1
                 }
-            } else {
+            }
+        }
+        removeItem(Self.backItemID)
+        removeItem(Self.forwardItemID)
+        if devicePane.isConnected {
+            if devicePane.canGoForward {
+                toolbar.insertItem(withItemIdentifier: Self.forwardItemID, at: 0)
+            }
+            if devicePane.canGoBack {
                 toolbar.insertItem(withItemIdentifier: Self.backItemID, at: 0)
             }
-        } else if let idx = backIndex() {
-            toolbar.removeItem(at: idx)
         }
         toolbar.validateVisibleItems()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        updateNavigationVisibility()
     }
 
     // MARK: Transfer bar state
@@ -220,12 +236,13 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         // Back leads (shown only when there is history to go back to);
         // Upload/Download/Delete/Search trail. Folder/Connect/Refresh
         // live in the File menu / customization palette.
-        [Self.backItemID, .flexibleSpace, Self.uploadItemID, Self.downloadItemID,
+        [Self.backItemID, Self.forwardItemID, .flexibleSpace, Self.uploadItemID, Self.downloadItemID,
          Self.deleteItemID, Self.searchItemID]
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         if item.itemIdentifier == Self.backItemID { return devicePane.canGoBack }
+        if item.itemIdentifier == Self.forwardItemID { return devicePane.canGoForward }
         switch item.itemIdentifier {
         case Self.uploadItemID:
             return devicePane.isConnected
@@ -281,6 +298,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
                                    symbol: "chevron.left",
                                    toolTip: "Back",
                                    target: devicePane, action: #selector(DevicePaneViewController.handleBack))
+        case Self.forwardItemID:
+            return makeToolbarItem(itemIdentifier, label: "Forward",
+                                   symbol: "chevron.right",
+                                   toolTip: "Forward",
+                                   target: devicePane, action: #selector(DevicePaneViewController.handleForward))
         case Self.upItemID:
             return makeToolbarItem(itemIdentifier, label: "Up",
                                    symbol: "chevron.up",
@@ -294,15 +316,9 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
             item.paletteLabel = "Search"
             item.toolTip = "Search in current folder"
             searchToolbarItem = item
-            if ProcessInfo.processInfo.environment["OPENMTP_DEBUG_EXPAND_SEARCH"] == "1" {
-                item.view = expandedSearchView()
-                item.minSize = NSSize(width: 260, height: 28)
-                item.maxSize = NSSize(width: 260, height: 28)
-            } else {
-                item.view = collapsedSearchView()
-                item.minSize = NSSize(width: 34, height: 28)
-                item.maxSize = NSSize(width: 34, height: 28)
-            }
+            item.view = collapsedSearchView()
+            item.minSize = NSSize(width: 34, height: 28)
+            item.maxSize = NSSize(width: 34, height: 28)
             return item
         case .space:
             return NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -383,26 +399,28 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         let field = devicePane.makeSearchField()
         field.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(field)
+        // Circular » button at the leading edge (Finder's expanded-search
+        // pattern): tapping it collapses search back to the magnifier.
         let cancel = NSButton()
-        cancel.image = Self.toolbarSymbol("xmark", "Cancel search")
+        cancel.image = NSImage(systemSymbolName: "chevron.right.2", accessibilityDescription: "Collapse search")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
         cancel.imagePosition = .imageOnly
-        cancel.isBordered = false
-        cancel.toolTip = "Cancel search (Esc)"
-        cancel.setAccessibilityLabel("Cancel search")
+        cancel.bezelStyle = .circular
+        cancel.toolTip = "Collapse search (Esc)"
+        cancel.setAccessibilityLabel("Collapse search")
         cancel.target = self
         cancel.action = #selector(collapseSearchTapped)
         cancel.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(cancel)
-        // Leading inset separates the field from the preceding item;
-        // the field is vertically centered on the icon row.
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
-            field.trailingAnchor.constraint(equalTo: cancel.leadingAnchor, constant: -4),
+            cancel.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            cancel.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            cancel.widthAnchor.constraint(equalToConstant: 28),
+            cancel.heightAnchor.constraint(equalToConstant: 28),
+            field.leadingAnchor.constraint(equalTo: cancel.trailingAnchor, constant: 8),
+            field.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             field.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             field.heightAnchor.constraint(equalToConstant: 28),
-            cancel.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            cancel.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            cancel.widthAnchor.constraint(equalToConstant: 34),
             container.widthAnchor.constraint(equalToConstant: 260),
         ])
         searchExpandedView = container
