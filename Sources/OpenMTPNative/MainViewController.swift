@@ -12,6 +12,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
 
     private var searchToolbarItem: NSToolbarItem?
     private var searchExpandedView: NSView?
+    /// Stashed while disconnected so the window can drop its toolbar
+    /// (and title bar) entirely, then get the same toolbar back.
+    private var detachedToolbar: NSToolbar?
+    private var sizeBeforeDisconnect: NSSize?
+    private var disconnectedSizeApplied: NSSize?
     private static let searchImage = Controls.symbolImage(
         "magnifyingglass", pointSize: 15, weight: .regular, label: "Search")
     private var transferDismissToken = 0
@@ -107,48 +112,108 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
 
     // MARK: Toolbar visibility & validation
 
-    /// The title, file actions and search exist only while a device
-    /// is connected (minimal disconnected state: the empty-state
-    /// heading already says everything). Back/Forward stay put,
-    /// disabled, so the leading arrangement never shifts.
+    /// While disconnected the window drops its toolbar (and, via a
+    /// full-size content view, the title bar strip itself) and shrinks
+    /// to a compact frame — the empty state is all there is to show.
+    /// Connecting restores the stashed toolbar and the previous size.
+    private static let disconnectedSize = NSSize(width: 520, height: 320)
+    private static let disconnectedMinSize = NSSize(width: 460, height: 280)
+    private static let connectedMinSize = NSSize(width: 560, height: 360)
+
     private func applyToolbarVisibility(_ connected: Bool) {
-        guard let toolbar = view.window?.toolbar else { return }
-        if !connected {
-            collapseSearch()
+        guard let window = view.window else { return }
+        if detachedToolbar == nil {
+            detachedToolbar = window.toolbar
         }
-        var removable = Self.trailingItemIDs
-        if !connected {
-            removable.append(Self.titleItemID)
-        }
-        var index = 0
-        while index < toolbar.items.count {
-            if removable.contains(toolbar.items[index].itemIdentifier) {
-                toolbar.removeItem(at: index)
-            } else {
-                index += 1
-            }
+        if window.styleMask.contains(.fullScreen) {
+            if !connected { collapseSearch() }
+            return
         }
         if connected {
-            if !toolbar.items.contains(where: { $0.itemIdentifier == Self.titleItemID }) {
-                // Back after Forward (and its .space), before the
-                // flexible space that pushes the actions trailing.
-                let flexIndex = toolbar.items.firstIndex(where: {
-                    $0.itemIdentifier == .flexibleSpace
-                }) ?? toolbar.items.count
-                toolbar.insertItem(withItemIdentifier: Self.titleItemID, at: flexIndex)
+            // Decide on size restore before re-attaching the toolbar:
+            // that alone grows the frame, so the compact-size match
+            // would never hold afterwards.
+            let restoreSize = restorableSize(for: window)
+            window.titlebarAppearsTransparent = false
+            window.styleMask.remove(.fullSizeContentView)
+            if window.toolbar == nil, let detachedToolbar {
+                window.toolbar = detachedToolbar
+                window.toolbarStyle = .unified
             }
+            ensureConnectedToolbarItems(in: window)
+            window.minSize = Self.connectedMinSize
+            sizeBeforeDisconnect = nil
+            disconnectedSizeApplied = nil
+            if let restoreSize {
+                window.setFrame(frame(withSize: restoreSize, anchoredAtTopOf: window.frame, screen: window.screen),
+                                display: true, animate: true)
+            }
+        } else {
+            // Capture the connected frame before detaching anything:
+            // toolbar/style changes alone resize the window.
+            if sizeBeforeDisconnect == nil {
+                sizeBeforeDisconnect = window.frame.size
+            }
+            collapseSearch()
+            window.toolbar = nil
+            window.styleMask.insert(.fullSizeContentView)
+            window.titlebarAppearsTransparent = true
+            shrinkToDisconnectedWindowSize(window)
+        }
+        window.toolbar?.validateVisibleItems()
+    }
+
+    private func ensureConnectedToolbarItems(in window: NSWindow) {
+        guard let toolbar = window.toolbar else { return }
+        if !toolbar.items.contains(where: { $0.itemIdentifier == Self.titleItemID }) {
+            // Back after Forward (and its .space), before the flexible
+            // space that pushes the actions trailing.
+            let flexIndex = toolbar.items.firstIndex(where: {
+                $0.itemIdentifier == .flexibleSpace
+            }) ?? toolbar.items.count
+            toolbar.insertItem(withItemIdentifier: Self.titleItemID, at: flexIndex)
+        }
+        let missing = Self.trailingItemIDs.filter { id in
+            !toolbar.items.contains(where: { $0.itemIdentifier == id })
+        }
+        if !missing.isEmpty {
             // Insert before the trailing .space so Search never ends
             // up flush with the window edge.
             var insertAt = toolbar.items.count
             if toolbar.items.last?.itemIdentifier == .space {
                 insertAt -= 1
             }
-            for id in Self.trailingItemIDs {
+            for id in missing {
                 toolbar.insertItem(withItemIdentifier: id, at: insertAt)
                 insertAt += 1
             }
         }
-        toolbar.validateVisibleItems()
+    }
+
+    private func shrinkToDisconnectedWindowSize(_ window: NSWindow) {
+        window.minSize = Self.disconnectedMinSize
+        let target = Self.disconnectedSize
+        window.setFrame(frame(withSize: target, anchoredAtTopOf: window.frame, screen: window.screen),
+                        display: true, animate: true)
+        disconnectedSizeApplied = target
+    }
+
+    /// The pre-disconnect size to restore on reconnect, but only if
+    /// the user didn't resize the compact window themselves meanwhile.
+    private func restorableSize(for window: NSWindow) -> NSSize? {
+        guard let saved = sizeBeforeDisconnect, let applied = disconnectedSizeApplied,
+              abs(window.frame.width - applied.width) < 1,
+              abs(window.frame.height - applied.height) < 1 else { return nil }
+        return saved
+    }
+
+    private func frame(withSize size: NSSize, anchoredAtTopOf frame: NSRect, screen: NSScreen?) -> NSRect {
+        var origin = NSPoint(x: frame.minX, y: frame.maxY - size.height)
+        if let visible = screen?.visibleFrame {
+            origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
+            origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
+        }
+        return NSRect(origin: origin, size: size)
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
