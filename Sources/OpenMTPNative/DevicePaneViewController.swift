@@ -52,6 +52,12 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
 
     /// Set by MainViewController: toolbar items are shown only while connected.
     var onConnectionStateChanged: ((Bool) -> Void)?
+    /// Set by MainViewController: Back button visibility follows path changes.
+    var onPathChanged: (() -> Void)?
+
+    private var history: [String] = ["/"]
+    private var historyIndex = 0
+    var canGoBack: Bool { historyIndex > 0 }
 
     // Read by MainViewController for toolbar validation.
     var transferSession: MTPDeviceSession? { connected ? session : nil }
@@ -229,6 +235,8 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
                     for s in storages { self.storagePopup.addItem(withTitle: s.displayName) }
                     self.storagePopup.isHidden = storages.count < 2
                 }
+                self.history = ["/"]
+                self.historyIndex = 0
                 try await self.walk(to: "/")
             } catch {
                 self.debugLog("connection failed: \(error.localizedDescription)")
@@ -270,6 +278,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         await MainActor.run { [weak self] in
             guard let self else { return }
             self.currentPath = path
+            self.onPathChanged?()
             self.pathField.stringValue = path
             self.allItems = self.applySort(loaded)
             if !keepSearch { self.searchField.stringValue = "" }
@@ -425,7 +434,17 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         navigate(to: item.path)
     }
 
-    private func navigate(to path: String) {
+    @objc func handleBack() {
+        guard connected, historyIndex > 0 else { return }
+        historyIndex -= 1
+        navigate(to: history[historyIndex], pushHistory: false)
+    }
+
+    private func navigate(to path: String, pushHistory: Bool = true) {
+        if pushHistory && path != currentPath {
+            history = Array(history[...historyIndex]) + [path]
+            historyIndex += 1
+        }
         Task { [weak self] in
             guard let self else { return }
             do { try await self.walk(to: path) }
@@ -440,7 +459,9 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         let index = storagePopup.indexOfSelectedItem
         guard index >= 0, index < storages.count else { return }
         storageID = storages[index].id
-        navigate(to: "/")
+        history = ["/"]
+        historyIndex = 0
+        navigate(to: "/", pushHistory: false)
     }
 
     override func selectionChanged() {
