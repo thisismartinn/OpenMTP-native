@@ -348,7 +348,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let message = NSTextField(wrappingLabelWithString:
-            "Plug in your Android phone, unlock it, and set USB to File Transfer. Then connect.")
+            "Plug in your Android phone, unlock it, and set USB to File Transfer.")
         message.font = .preferredFont(forTextStyle: .callout)
         message.textColor = .secondaryLabelColor
         message.alignment = .center
@@ -385,7 +385,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         if !connected && !isBusy {
             emptyIcon?.image = NSImage(systemSymbolName: "iphone.slash", accessibilityDescription: nil)
             emptyTitle.stringValue = "No device connected"
-            emptyMessage.stringValue = "Plug in your Android phone, unlock it, and set USB to File Transfer. Then connect."
+            emptyMessage.stringValue = "Plug in your Android phone, unlock it, and set USB to File Transfer."
             emptyConnectButton.isHidden = false
             emptyView.isHidden = false
             contentScrollView.isHidden = true
