@@ -54,6 +54,9 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
         devicePane.onSearchEscape = { [weak self] in
             self?.collapseSearch()
         }
+        devicePane.onSelectionChanged = { [weak self] in
+            self?.syncToolbarItemStates()
+        }
         devicePane.onTitleChanged = { [weak self] title, subtitle in
             guard let self else { return }
             self.titleView.update(title: title, subtitle: subtitle,
@@ -161,7 +164,32 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
             window.titlebarAppearsTransparent = true
             shrinkToDisconnectedWindowSize(window)
         }
+        syncToolbarItemStates()
         window.toolbar?.validateVisibleItems()
+    }
+
+    /// Explicitly sync enabled states. The system does not reliably
+    /// call validateToolbarItem for this toolbar (observed on the
+    /// search item after a disconnect/reconnect cycle), so state
+    /// changes push isEnabled directly; validateToolbarItem mirrors
+    /// the same rules if the system does call it.
+    private func syncToolbarItemStates() {
+        guard let toolbar = view.window?.toolbar else { return }
+        for item in toolbar.items {
+            switch item.itemIdentifier {
+            case Self.backItemID: item.isEnabled = devicePane.canGoBack
+            case Self.forwardItemID: item.isEnabled = devicePane.canGoForward
+            case Self.uploadItemID: item.isEnabled = devicePane.isConnected
+            case Self.downloadItemID, Self.deleteItemID:
+                item.isEnabled = devicePane.isConnected && devicePane.hasSelection
+            case Self.searchItemID: item.isEnabled = devicePane.isConnected
+            case Self.upItemID:
+                item.isEnabled = devicePane.isConnected && devicePane.currentDevicePath != "/"
+            case Self.newFolderItemID, Self.refreshItemID, Self.connectItemID:
+                item.isEnabled = devicePane.isConnected
+            default: break
+            }
+        }
     }
 
     private func ensureConnectedToolbarItems(in window: NSWindow) {
@@ -178,8 +206,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
             !toolbar.items.contains(where: { $0.itemIdentifier == id })
         }
         if !missing.isEmpty {
-            // Insert before the trailing .space so Search never ends
-            // up flush with the window edge.
+            // Insert before a trailing .space if the (possibly
+            // customized) toolbar has one, else append at the end.
             var insertAt = toolbar.items.count
             if toolbar.items.last?.itemIdentifier == .space {
                 insertAt -= 1
@@ -237,8 +265,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        // All glyph items are the same fixed width, evenly spaced;
+        // no trailing spacer, so the right edge inset mirrors the
+        // gap after the traffic lights on the leading edge.
         [Self.backItemID, Self.forwardItemID, .space, Self.titleItemID, .flexibleSpace]
-            + Self.trailingItemIDs + [.space]
+            + Self.trailingItemIDs
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -302,8 +333,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
             item.toolTip = "Search in current folder"
             item.image = Self.searchImage
             item.isBordered = false
-            item.minSize = NSSize(width: 34, height: 32)
-            item.maxSize = NSSize(width: 34, height: 32)
+            item.minSize = NSSize(width: 32, height: 30)
+            item.maxSize = NSSize(width: 32, height: 30)
             item.target = self
             item.action = #selector(expandSearch)
             searchToolbarItem = item
@@ -458,11 +489,22 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
 
     private func collapseSearch() {
         devicePane.clearSearchAndCollapse()
-        guard let item = searchToolbarItem else { return }
-        item.view = nil
-        item.image = Self.searchImage
-        item.minSize = NSSize(width: 34, height: 32)
-        item.maxSize = NSSize(width: 34, height: 32)
+        guard let item = searchToolbarItem, item.view != nil else { return }
+        // Only touch the item when collapsing an actually-expanded
+        // search: assigning view=nil to an image-based item flips
+        // it into a broken view-based representation (renders as a
+        // disabled AXImage, clicks dead). Replace the spent
+        // view-based item with a fresh image-based one instead.
+        if let toolbar = view.window?.toolbar,
+           let index = toolbar.items.firstIndex(of: item) {
+            toolbar.removeItem(at: index)
+            toolbar.insertItem(withItemIdentifier: Self.searchItemID, at: index)
+        } else {
+            item.view = nil
+            item.image = Self.searchImage
+            item.minSize = NSSize(width: 32, height: 30)
+            item.maxSize = NSSize(width: 32, height: 30)
+        }
         if let window = view.window, window.firstResponder === devicePane.makeSearchField() {
             window.makeFirstResponder(devicePane.tableView)
         }

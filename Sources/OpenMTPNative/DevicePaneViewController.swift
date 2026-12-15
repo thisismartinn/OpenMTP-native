@@ -56,6 +56,8 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     var onConnectionStateChanged: ((Bool) -> Void)?
     /// Set by MainViewController: two-line toolbar title.
     var onTitleChanged: ((String, String) -> Void)?
+    /// Set by MainViewController: sync toolbar item enabled states.
+    var onSelectionChanged: (() -> Void)?
 
     private var history: [String] = ["/"]
     private var historyIndex = 0
@@ -510,6 +512,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     }
 
     override func selectionChanged() {
+        onSelectionChanged?()
         view.window?.toolbar?.validateVisibleItems()
     }
 
