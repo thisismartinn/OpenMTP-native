@@ -12,17 +12,17 @@ import MTPDomain
 final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDelegate {
     private var session: MTPDeviceSession?
     private var storages: [MTPStorage] = []
+    private var storageIndex = 0
     private var storageID: UInt32 = 0
     private var currentPath = "/"
     private var connected = false
     private var connectInFlight = false
     private var watcherGeneration = 0
+    private var deviceName = "Android Device"
 
     private let usbWatcher = USBDeviceWatcher()
-
-    private let storagePopup = NSPopUpButton()
+    private let pathBar = PathBarView()
     private let searchField = NSSearchField()
-    // busyIndicator now lives in BrowserPaneViewController (path-row overlay).
     /// Unfiltered current-folder items; `items` (base) is the filtered view.
     private var allItems: [PaneItem] = []
 
@@ -34,6 +34,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     private var emptyConnectButton: NSButton?
     private var isBusy = false
     private var didInitialFocusRedirect = false
+    private var infoPanel: InfoPanelController?
     /// Strong references to in-flight drag promise handlers. The
     /// provider's delegate is weak and AppKit's retention of the
     /// provider alone is not guaranteed for the whole drag+write —
@@ -50,17 +51,11 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
     }()
 
-    /// Set by MainViewController: toolbar items are shown only while connected.
+    /// Set by MainViewController: trailing toolbar items are shown only
+    /// while connected.
     var onConnectionStateChanged: ((Bool) -> Void)?
-    /// Set by MainViewController: updates the toolbar title label.
-    var onWindowTitleChanged: ((String) -> Void)?
-
-    private func setWindowTitle(_ title: String) {
-        view.window?.title = title
-        onWindowTitleChanged?(title)
-    }
-    /// Set by MainViewController: Back button visibility follows path changes.
-    var onPathChanged: (() -> Void)?
+    /// Set by MainViewController: two-line toolbar title.
+    var onTitleChanged: ((String, String) -> Void)?
 
     private var history: [String] = ["/"]
     private var historyIndex = 0
@@ -73,6 +68,23 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     var currentDevicePath: String { currentPath }
     var isConnected: Bool { connected }
     var hasSelection: Bool { !selectedItems.isEmpty }
+
+    var displayTitle: String {
+        guard connected else { return "OpenMTP Native" }
+        if currentPath == "/" {
+            return currentStorage?.displayName ?? deviceName
+        }
+        return (currentPath as NSString).lastPathComponent
+    }
+
+    var displaySubtitle: String {
+        connected ? deviceName : "No device connected"
+    }
+
+    private var currentStorage: MTPStorage? {
+        guard storageIndex >= 0, storageIndex < storages.count else { return nil }
+        return storages[storageIndex]
+    }
 
     /// Real hardware is the default for end users. The mock exists only
     /// for development/tests and must be opted into explicitly —
@@ -89,22 +101,16 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         }
     }
 
-    override func paneTitle() -> String { "Android Device" }
-
-    override func makeExtraHeaderViews() -> [NSView] {
-        // Actions (upload/download/folder/connect/up/refresh) live in the
-        // window toolbar — borderless system items (toolbars.md › Actions).
-        storagePopup.target = self
-        storagePopup.action = #selector(storageChanged)
-        storagePopup.isHidden = true
-        return [storagePopup]
+    override func makeBottomBarAccessoryView() -> NSView? {
+        pathBar.onNavigate = { [weak self] path in self?.navigate(to: path) }
+        pathBar.onStorageSelected = { [weak self] index in self?.selectStorage(at: index) }
+        return pathBar
     }
 
-    /// The search field lives in the window toolbar (Finder pattern —
-    /// toolbars.md › Navigation), not in the pane header. Created once
-    /// and owned by the toolbar item's view.
+    /// The search field lives in the window toolbar (Finder pattern),
+    /// not in the pane. Created once and owned by the toolbar item.
     func makeSearchField() -> NSSearchField {
-        searchField.placeholderString = "Search in current folder"
+        searchField.placeholderString = "Search"
         searchField.delegate = self
         searchField.setAccessibilityLabel("Search in current folder")
         if searchField.superview == nil {
@@ -117,13 +123,9 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        pathField.isEditable = false
-        pathField.stringValue = "/"
-        statusLabel.stringValue = useRealDevice
-            ? "Waiting for device — plug in your phone in File Transfer mode…"
-            : "Mock device (OPENMTP_USE_MOCK_DEVICE=1) — press Connect."
-        setWindowTitle("Android Device")
         setupEmptyState()
+        updateTitle()
+        refreshStatus()
         // Initial first-responder is assigned when the window becomes key
         // (after viewDidAppear): redirect once from search to the table.
         NotificationCenter.default.addObserver(
@@ -144,6 +146,8 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        updateTitle()
+        view.window?.toolbar?.validateVisibleItems()
         // Don't let the search field steal keyboard focus on launch;
         // the file list is where typing (arrows, type-select) belongs.
         // Async: first-responder assignment settles after viewDidAppear.
@@ -179,13 +183,17 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         onConnectionStateChanged?(false)
         session = nil
         storages = []
+        storageIndex = 0
         items = []
         allItems = []
-        titleLabel.stringValue = "Android Device"
-        setWindowTitle("Android Device")
-        storagePopup.removeAllItems()
-        storagePopup.isHidden = true
-        refreshTable(status: "Device disconnected.")
+        currentPath = "/"
+        history = ["/"]
+        historyIndex = 0
+        deviceName = "Android Device"
+        setBusy(false)
+        updateTitle()
+        refreshTable()
+        updateEmptyState()
     }
 
     private func setBusy(_ busy: Bool) {
@@ -231,17 +239,12 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
                     return
                 }
                 self.storages = storages
+                self.storageIndex = 0
                 self.storageID = first.id
+                self.deviceName = device.displayName
                 await MainActor.run {
                     self.connected = true
                     self.onConnectionStateChanged?(true)
-                    self.titleLabel.stringValue = device.displayName
-                    // Window title names the current content, not the app
-                    // (toolbars.md › Titles).
-                    self.setWindowTitle(device.displayName)
-                    self.storagePopup.removeAllItems()
-                    for s in storages { self.storagePopup.addItem(withTitle: s.displayName) }
-                    self.storagePopup.isHidden = storages.count < 2
                 }
                 self.history = ["/"]
                 self.historyIndex = 0
@@ -252,9 +255,9 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
                     guard let self else { return }
                     self.connected = false
                     self.onConnectionStateChanged?(false)
-                    self.titleLabel.stringValue = "Android Device"
-                    self.setWindowTitle("Android Device")
+                    self.deviceName = "Android Device"
                     self.setBusy(false)
+                    self.updateTitle()
                     let friendly: String
                     if case .kalam(let type, _) = error as? MTPError, type == "ErrorMtpDetectFailed" {
                         friendly = "No device connected — plug in your phone, unlock it, and set USB to File Transfer."
@@ -272,26 +275,20 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         guard let session else { return }
         await MainActor.run { self.setBusy(true) }
         let entries = try await session.walk(storageID: storageID, path: path, skipHidden: true)
-        let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .short
-        let loaded = entries.map { e -> PaneItem in
-            let modified = e.modifiedDate.map { formatter.string(from: $0) } ?? ""
-            return PaneItem(
-                name: e.name, path: e.path, isFolder: e.isFolder,
-                sizeText: ByteCountFormatter.string(fromByteCount: e.size, countStyle: .binary),
-                modifiedText: modified, sizeBytes: e.size, modified: e.modifiedDate)
+        let loaded = entries.map { entry in
+            PaneItem(
+                name: entry.name, path: entry.path, isFolder: entry.isFolder,
+                sizeBytes: entry.size, modified: entry.modifiedDate)
         }
         debugLog("walk(\(path)) -> \(loaded.count) entries")
         await MainActor.run { [weak self] in
             guard let self else { return }
             self.currentPath = path
-            self.onPathChanged?()
-            self.pathField.stringValue = path
             self.allItems = self.applySort(loaded)
             if !keepSearch { self.searchField.stringValue = "" }
             self.applyFilter()
             self.setBusy(false)
+            self.updateTitle()
             self.refreshTable()
             self.runPromiseSelfTestIfEnabled()
         }
@@ -383,17 +380,8 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
     private func updateEmptyState() {
         guard let emptyView, let emptyTitle, let emptyMessage, let emptyConnectButton,
               let contentScrollView else { return }
-        // Pane title always duplicates the window title (hidden in
-        // loadView). The path field is meaningless without a device,
-        // and the status line repeats the empty-state message: hide
-        // both while disconnected / empty.
-        titleLabel.isHidden = true
-        pathField.isHidden = !connected
-        // Header row earns its height only for the storage picker
-        // (multi-storage devices). Busy state no longer toggles it:
-        // the spinner overlays the path row, so navigation causes
-        // no layout shift/flash.
-        updateHeaderVisibility(showingContent: !storagePopup.isHidden)
+        pathBar.isHidden = !connected
+        statusLabel.isHidden = !connected
         if !connected && !isBusy {
             emptyIcon?.image = NSImage(systemSymbolName: "iphone.slash", accessibilityDescription: nil)
             emptyTitle.stringValue = "No device connected"
@@ -402,12 +390,13 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
             emptyView.isHidden = false
             contentScrollView.isHidden = true
         } else if connected && !isBusy && items.isEmpty {
-            emptyIcon?.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-            emptyTitle.stringValue = searchField.stringValue.isEmpty
-                ? "This folder is empty" : "No matches"
-            emptyMessage.stringValue = searchField.stringValue.isEmpty
-                ? "Upload files with the Upload button, or drag files in from Finder."
-                : "Nothing in this folder matches your search."
+            let searching = !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            emptyIcon?.image = NSImage(systemSymbolName: searching ? "magnifyingglass" : "folder",
+                                       accessibilityDescription: nil)
+            emptyTitle.stringValue = searching ? "No Results" : "This folder is empty"
+            emptyMessage.stringValue = searching
+                ? "No items match “\(searchField.stringValue)”."
+                : "Drop files here to upload them to your phone."
             emptyConnectButton.isHidden = true
             emptyView.isHidden = false
             contentScrollView.isHidden = true
@@ -415,7 +404,6 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
             emptyView.isHidden = true
             contentScrollView.isHidden = false
         }
-        statusLabel.isHidden = !emptyView.isHidden
     }
 
     override func reload() {
@@ -423,8 +411,10 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         let path = currentPath
         Task { [weak self] in
             guard let self else { return }
-            do { try await self.walk(to: path, keepSearch: true) }
-            catch { await MainActor.run {
+            do {
+                await self.refreshStorageInfo()
+                try await self.walk(to: path, keepSearch: true)
+            } catch { await MainActor.run {
                 self.setBusy(false)
                 self.showStatus("Refresh failed: \(error.localizedDescription)", isError: true)
             } }
@@ -469,13 +459,54 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         }
     }
 
-    @objc private func storageChanged() {
-        let index = storagePopup.indexOfSelectedItem
+    private func selectStorage(at index: Int) {
         guard index >= 0, index < storages.count else { return }
+        storageIndex = index
         storageID = storages[index].id
         history = ["/"]
         historyIndex = 0
         navigate(to: "/", pushHistory: false)
+    }
+
+    private func updateTitle() {
+        let title = displayTitle
+        view.window?.title = title
+        onTitleChanged?(title, displaySubtitle)
+        pathBar.update(path: currentPath, storages: storages,
+                       selectedStorageIndex: storageIndex, connected: connected)
+        pathBar.toolTip = connected ? "\(deviceName):\(currentPath)" : nil
+    }
+
+    private func refreshStorageInfo() async {
+        guard connected, let session else { return }
+        guard let updated = try? await session.fetchStorages(), !updated.isEmpty else { return }
+        await MainActor.run { [weak self] in
+            guard let self else { return }
+            self.storages = updated
+            if let index = updated.firstIndex(where: { $0.id == self.storageID }) {
+                self.storageIndex = index
+            }
+            self.updateTitle()
+            self.refreshStatus()
+        }
+    }
+
+    override func defaultStatusText() -> String {
+        guard connected else { return "" }
+        let searching = !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var text = searching
+            ? "\(items.count) of \(allItems.count) items"
+            : "\(items.count) item\(items.count == 1 ? "" : "s")"
+        let selected = tableView.selectedRowIndexes.count
+        if selected > 0 {
+            text = "\(selected) of \(items.count) selected"
+        }
+        if let storage = currentStorage {
+            let available = ByteCountFormatter.string(
+                fromByteCount: Int64(storage.freeSpace), countStyle: .file)
+            text += ", \(available) available"
+        }
+        return text
     }
 
     override func selectionChanged() {
@@ -484,8 +515,6 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
 
     override func refreshTable(status: String? = nil) {
         super.refreshTable(status: status)
-        if status != nil { statusLabel.textColor = .secondaryLabelColor }
-        selectionChanged()
         updateEmptyState()
     }
 
@@ -502,6 +531,14 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         showStatus("Downloading \(label) to \(downloadDirectory.path)…")
     }
 
+    @objc func handleGetInfo() {
+        guard selectedItems.count == 1, let item = selectedItems.first else { return }
+        infoPanel?.close()
+        let panel = InfoPanelController(item: item, deviceName: deviceName)
+        infoPanel = panel
+        panel.showWindow(nil)
+    }
+
     // MARK: Upload via file picker & download-folder picker
 
     @objc func handleUploadPanel() {
@@ -514,7 +551,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.prompt = "Upload"
-        panel.message = "Choose files or folders to upload to \(currentPath) on \(titleLabel.stringValue)."
+        panel.message = "Choose files or folders to upload to \(displayTitle) on \(deviceName)."
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK else { return }
             let urls = panel.urls
@@ -551,31 +588,41 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
             guard let self else { return }
             do {
                 try await work(session)
+                await self.refreshStorageInfo()
                 try await self.walk(to: self.currentPath)
             } catch {
-                await MainActor.run { self.showError("\(errorTitle): \(error.localizedDescription)") }
+                await self.showError("\(errorTitle): \(error.localizedDescription)")
             }
         }
     }
 
     override func createNewFolder() {
         guard connected else { return }
-        guard let name = promptForText(title: "New Folder", message: "Folder name:", initial: "New Folder"),
-              !name.contains("/"), name != "." else { return }
-        let path = currentPath == "/" ? "/\(name)" : "\(currentPath)/\(name)"
-        let sid = storageID
-        runDeviceOp("Could not create folder") { session in
-            try await session.makeDirectory(storageID: sid, path: path)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let name = await self.promptForText(
+                title: "New Folder", message: "Folder name:", initial: "New Folder"),
+                !name.contains("/"), name != "." else { return }
+            let path = self.currentPath == "/" ? "/\(name)" : "\(self.currentPath)/\(name)"
+            let sid = self.storageID
+            self.runDeviceOp("Could not create folder") { session in
+                try await session.makeDirectory(storageID: sid, path: path)
+            }
         }
     }
 
     override func renameSelected() {
         guard connected, let item = selectedItems.first else { return }
-        guard let name = promptForText(title: "Rename", message: "New name:", initial: item.name),
-              !name.contains("/"), name != item.name else { return }
-        let sid = storageID
-        runDeviceOp("Could not rename") { session in
-            try await session.rename(storageID: sid, path: item.path, newName: name)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let name = await self.promptForText(
+                title: "Rename", message: "New name:", initial: item.name,
+                selectBaseName: true),
+                !name.contains("/"), name != item.name else { return }
+            let sid = self.storageID
+            self.runDeviceOp("Could not rename") { session in
+                try await session.rename(storageID: sid, path: item.path, newName: name)
+            }
         }
     }
 
@@ -583,11 +630,14 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         guard connected else { return }
         let paths = selectedItems.map(\.path)
         guard !paths.isEmpty else { return }
-        guard confirmAction(title: "Delete from device?",
-                            message: "Permanently delete \(paths.count) item\(paths.count == 1 ? "" : "s") from \(titleLabel.stringValue)? This cannot be undone.") else { return }
-        let sid = storageID
-        runDeviceOp("Could not delete") { session in
-            try await session.delete(storageID: sid, paths: paths)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let message = "Permanently delete \(paths.count) item\(paths.count == 1 ? "" : "s") from \(self.deviceName)? This cannot be undone."
+            guard await self.confirmAction(title: "Delete from device?", message: message) else { return }
+            let sid = self.storageID
+            self.runDeviceOp("Could not delete") { session in
+                try await session.delete(storageID: sid, paths: paths)
+            }
         }
     }
 
@@ -595,7 +645,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         guard connected, !selectedItems.isEmpty else { return }
         let paths = selectedItems.map(\.path)
         TransferClipboard.shared.current = .deviceFiles(storageID: storageID, paths: paths)
-        showStatus("Copied \(paths.count) item\(paths.count == 1 ? "" : "s") — use Download (⬇) to save them to this Mac.")
+        showStatus("Copied \(paths.count) item\(paths.count == 1 ? "" : "s") — drag them to the Desktop or choose Download.")
     }
 
     override func pasteStaged() {
@@ -624,8 +674,13 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         transferEnqueuer?(TransferRequest(
             kind: .upload, label: label, session: session, storageID: storageID,
             sources: localURLs.map(\.path), destination: deviceDirectory) { [weak self] success in
-                if success {
-                    DispatchQueue.main.async { self?.reload() }
+                guard success else { return }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    Task {
+                        await self.refreshStorageInfo()
+                        self.reload()
+                    }
                 }
             })
         showStatus("Uploading \(label)…")
@@ -698,18 +753,40 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
 
     override func makeContextMenu() -> NSMenu? {
         let selected = selectedItems
-        guard !selected.isEmpty else { return nil }
+        guard !selected.isEmpty else { return makeBackgroundContextMenu() }
         let menu = NSMenu()
-        menu.addItem(menuItem(selected[0].isFolder ? "Open" : "Preview (unavailable)", action: #selector(handleDoubleClick), enabled: selected[0].isFolder))
-        menu.addItem(.separator())
-        menu.addItem(menuItem("Download", action: #selector(handleDownload)))
+        if selected.count == 1, selected[0].isFolder {
+            menu.addItem(menuItem("Open", action: #selector(keyOpenSelection(_:))))
+            menu.addItem(.separator())
+        }
+        menu.addItem(menuItem("Download", action: #selector(handleDownload),
+                              symbol: "square.and.arrow.down"))
+        menu.addItem(menuItem("Get Info", action: #selector(handleGetInfo),
+                              symbol: "info.circle"))
         menu.addItem(.separator())
         menu.addItem(menuItem("New Folder", action: #selector(keyNewFolder(_:))))
-        menu.addItem(menuItem("Rename", action: #selector(keyRename(_:)), enabled: selected.count == 1))
-        menu.addItem(menuItem("Delete", action: #selector(keyDelete(_:))))
+        menu.addItem(menuItem("Rename", action: #selector(keyRename(_:)),
+                              enabled: selected.count == 1))
+        menu.addItem(menuItem("Delete…", action: #selector(keyDelete(_:)), symbol: "trash"))
         menu.addItem(.separator())
-        menu.addItem(menuItem("Copy", action: #selector(keyCopySelection(_:))))
-        menu.addItem(menuItem("Paste", action: #selector(keyPasteSelection(_:))))
+        menu.addItem(menuItem("Copy", action: #selector(BrowserPaneViewController.copy(_:))))
+        menu.addItem(menuItem("Paste", action: #selector(BrowserPaneViewController.paste(_:))))
+        return menu
+    }
+
+    override func makeBackgroundContextMenu() -> NSMenu? {
+        guard connected else { return nil }
+        let menu = NSMenu()
+        menu.addItem(menuItem("Upload…", action: #selector(handleUploadPanel),
+                              symbol: "square.and.arrow.up"))
+        menu.addItem(menuItem("New Folder", action: #selector(keyNewFolder(_:))))
+        menu.addItem(menuItem("Paste", action: #selector(BrowserPaneViewController.paste(_:))))
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Refresh", action: #selector(keyRefreshPanel(_:)),
+                              symbol: "arrow.clockwise"))
+        menu.addItem(menuItem("Choose Download Folder…",
+                              action: #selector(handleChooseDownloadFolder),
+                              symbol: "folder"))
         return menu
     }
 }

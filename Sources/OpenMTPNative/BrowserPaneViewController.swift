@@ -1,71 +1,131 @@
 import AppKit
 import Foundation
 import MTPDomain
+import UniformTypeIdentifiers
 
 struct PaneItem {
     var name: String
     /// Device: MTP path (e.g. "/DCIM").
     var path: String
     var isFolder: Bool
-    var sizeText: String
-    var modifiedText: String
-    /// Sortable values (display strings above are for the UI only).
     var sizeBytes: Int64 = 0
     var modified: Date?
+
+    var sizeText: String {
+        isFolder ? "—" : ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
+    }
+
+    /// Finder's list-view relative dates: "Today at 5:00 PM",
+    /// "Yesterday at …", then month/day or full date for older items.
+    var modifiedText: String {
+        guard let modified else { return "—" }
+        let calendar = Calendar.current
+        let time = ItemFormatting.time.string(from: modified)
+        if calendar.isDateInToday(modified) { return "Today at \(time)" }
+        if calendar.isDateInYesterday(modified) { return "Yesterday at \(time)" }
+        if calendar.component(.year, from: modified) == calendar.component(.year, from: Date()) {
+            return "\(ItemFormatting.monthDay.string(from: modified)) at \(time)"
+        }
+        return "\(ItemFormatting.mediumDate.string(from: modified)) at \(time)"
+    }
+
+    var fullModifiedText: String {
+        guard let modified else { return "—" }
+        return ItemFormatting.fullDateTime.string(from: modified)
+    }
+
+    var kindText: String {
+        if isFolder { return "Folder" }
+        let ext = (name as NSString).pathExtension
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else {
+            return "Document"
+        }
+        return type.localizedDescription ?? "Document"
+    }
 }
 
-/// Shared chrome for both panes: header row (title + subclass controls +
-/// Up/Refresh), a path field, a view-based table (icon/name, size,
-/// modified), and a status line. Also owns drag source/destination
-/// plumbing, context menus and ⌘-key dispatch; subclasses override the
-/// `open` hooks.
+/// Bottom bar container: paints Finder's slightly-lighter bar
+/// background behind the path bar and status line.
+private final class BottomBarBackgroundView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackground()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateBackground()
+    }
+
+    private func updateBackground() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
+        }
+    }
+}
+
+private enum ItemFormatting {
+    static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    static let monthDay: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
+        return formatter
+    }()
+
+    static let mediumDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
+    static let fullDateTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+}
+
+/// Shared browser chrome: an edge-to-edge list view, a Finder-style path
+/// bar/status line at the bottom, drag source/destination plumbing,
+/// context menus, sorting and the standard Finder keyboard actions.
 class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     var items: [PaneItem] = []
 
-    let tableView = NSTableView()
-    let titleLabel = NSTextField(labelWithString: "")
-    let pathField = NSTextField()
+    let tableView = BrowserTableView()
     let statusLabel = NSTextField(labelWithString: "")
     private(set) var contentScrollView: NSScrollView?
-    /// Busy spinner overlaid at the path row's trailing edge. Kept out
-    /// of the header stack so navigation (busy on/off) never changes
-    /// header height and flashes the layout.
+    /// Small spinner at the trailing end of the status line.
     let busyIndicator = NSProgressIndicator()
-    private var headerHeightConstraint: NSLayoutConstraint?
 
-    /// Collapses the header row to zero height when it has nothing to
-    /// show (all of title/spinner/storage hidden while disconnected).
-    func updateHeaderVisibility(showingContent: Bool) {
-        headerHeightConstraint?.constant = showingContent ? 28 : 0
-    }
-
-    enum SortKey: String { case name, size, modified }
+    enum SortKey: String { case name, size, modified, kind }
     var sortKey: SortKey = .name
     var sortAscending = true
 
     /// Set by MainViewController: enqueues a transfer with the shared coordinator.
     var transferEnqueuer: ((TransferRequest) -> Void)?
 
-    /// Turns a button into a macOS-style icon-only toolbar button
-    /// (SF Symbol + tooltip), falling back to a text label if the
-    /// symbol is unavailable on this OS version.
-    static func configureIconButton(_ button: NSButton, symbol: String, toolTip: String) {
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
-            .withSymbolConfiguration(config)
-        button.imagePosition = .imageOnly
-        button.bezelStyle = .toolbar
-        button.toolTip = toolTip
-        // Icon-only controls need an explicit VoiceOver label
-        // (accessibility.md › VoiceOver / label elements appropriately).
-        button.setAccessibilityLabel(toolTip)
-        if button.image == nil { button.title = toolTip }
-    }
+    private var statusResetWorkItem: DispatchWorkItem?
 
     // MARK: Subclass hooks
 
-    func makeExtraHeaderViews() -> [NSView] { [] }
-    func paneTitle() -> String { "" }
+    func makeBottomBarAccessoryView() -> NSView? { nil }
     func reload() {}
     func openItem(_ item: PaneItem) {}
     func selectionChanged() {}
@@ -78,40 +138,61 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     func canAcceptDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool { false }
     func performDrop(_ info: NSDraggingInfo, on item: PaneItem?) -> Bool { false }
     func makeContextMenu() -> NSMenu? { nil }
+    func makeBackgroundContextMenu() -> NSMenu? { nil }
 
     override func loadView() {
         let root = NSView()
-        root.translatesAutoresizingMaskIntoConstraints = false
         view = root
 
-        // Preferred text styles so text scales with the system setting
-        // (accessibility.md › Support larger text sizes).
-        titleLabel.font = .preferredFont(forTextStyle: .headline)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.stringValue = paneTitle()
-        // The window title already shows the device name (Finder-style);
-        // a pane title would just duplicate it. Keep it hidden always.
-        titleLabel.isHidden = true
+        configureTable()
+        tableView.onRename = { [weak self] in self?.renameSelected() }
+        tableView.onOpen = { [weak self] in self?.openSelectedItem() }
+        tableView.registerForDraggedTypes([.fileURL])
 
-        // Frequent actions live in the window toolbar (borderless system
-        // items, toolbars.md › Actions/Desktop), not as boxed buttons here.
-        let header = NSStackView()
-        header.orientation = .horizontal
-        header.spacing = 10
-        header.alignment = .centerY
-        header.translatesAutoresizingMaskIntoConstraints = false
-        // titleLabel is deliberately not added: the window title already
-        // names the device, and an all-hidden stack needs the explicit
-        // height below to anchor the path field/scroll view correctly.
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        header.addView(spacer, in: .center)
-        for extra in makeExtraHeaderViews() { header.addView(extra, in: .trailing) }
-        root.addSubview(header)
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = tableView
+        scroll.hasVerticalScroller = true
+        // Finder's list view never scrolls sideways; the name column
+        // absorbs window resizing instead.
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        contentScrollView = scroll
+        root.addSubview(scroll)
 
-        pathField.font = .preferredFont(forTextStyle: .callout)
-        pathField.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(pathField)
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(separator)
+
+        // Path bar + status line share one bar background (Finder's
+        // bottom bar is a shade lighter than the list area).
+        let bottomBar = BottomBarBackgroundView()
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(bottomBar)
+
+        let bottomStack = NSStackView()
+        bottomStack.orientation = .vertical
+        bottomStack.alignment = .centerX
+        bottomStack.spacing = 2
+        bottomStack.translatesAutoresizingMaskIntoConstraints = false
+        bottomBar.addSubview(bottomStack)
+
+        if let accessory = makeBottomBarAccessoryView() {
+            accessory.translatesAutoresizingMaskIntoConstraints = false
+            bottomStack.addArrangedSubview(accessory)
+            accessory.widthAnchor.constraint(equalTo: bottomStack.widthAnchor).isActive = true
+            accessory.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        }
+
+        statusLabel.font = .preferredFont(forTextStyle: .caption1)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.alignment = .center
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        bottomStack.addArrangedSubview(statusLabel)
+        statusLabel.widthAnchor.constraint(lessThanOrEqualTo: bottomStack.widthAnchor, constant: -20).isActive = true
 
         busyIndicator.style = .spinning
         busyIndicator.controlSize = .small
@@ -120,50 +201,30 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         busyIndicator.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(busyIndicator)
 
-        configureTable()
-        tableView.registerForDraggedTypes([.fileURL])
-
-        let scroll = NSScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.documentView = tableView
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.borderType = .bezelBorder
-        contentScrollView = scroll
-        root.addSubview(scroll)
-
-        statusLabel.font = .preferredFont(forTextStyle: .caption1)
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(statusLabel)
-
-        let headerHeight = header.heightAnchor.constraint(equalToConstant: 28)
-        headerHeightConstraint = headerHeight
         NSLayoutConstraint.activate([
-            headerHeight,
-            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
-            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            scroll.topAnchor.constraint(equalTo: root.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor),
 
-            pathField.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
-            pathField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            pathField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1),
+            separator.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
 
-            busyIndicator.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
-            busyIndicator.centerYAnchor.constraint(equalTo: pathField.centerYAnchor),
-            busyIndicator.widthAnchor.constraint(equalToConstant: 16),
-            busyIndicator.heightAnchor.constraint(equalToConstant: 16),
+            bottomBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bottomBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bottomBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
-            scroll.topAnchor.constraint(equalTo: pathField.bottomAnchor, constant: 6),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            scroll.bottomAnchor.constraint(equalTo: statusLabel.topAnchor, constant: -6),
+            bottomStack.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor),
+            bottomStack.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor),
+            bottomStack.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 2),
+            bottomStack.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor, constant: -4),
 
-            statusLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            statusLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            statusLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+            busyIndicator.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            busyIndicator.centerYAnchor.constraint(equalTo: statusLabel.centerYAnchor),
+            busyIndicator.widthAnchor.constraint(equalToConstant: 14),
+            busyIndicator.heightAnchor.constraint(equalToConstant: 14),
         ])
     }
 
@@ -172,57 +233,52 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         tableView.delegate = self
         tableView.target = self
         tableView.doubleAction = #selector(handleDoubleClick)
-        let bodyFont = NSFont.preferredFont(forTextStyle: .body)
-        tableView.font = bodyFont
-        tableView.rowHeight = max(22, bodyFont.boundingRectForFont.height + 6)
-        tableView.usesAlternatingRowBackgroundColors = true
+        tableView.style = .fullWidth
+        tableView.font = .preferredFont(forTextStyle: .body)
+        tableView.rowHeight = 20
+        tableView.intercellSpacing = NSSize(width: 0, height: 0)
+        tableView.usesAlternatingRowBackgroundColors = false
         tableView.allowsMultipleSelection = true
+        tableView.allowsColumnReordering = false
+        tableView.allowsColumnResizing = true
+        // Finder behavior: extra width goes to the Name column; all
+        // columns can still be resized manually.
+        tableView.columnAutoresizingStyle = .reverseSequentialColumnAutoresizingStyle
         tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
         tableView.setDraggingSourceOperationMask(.copy, forLocal: true)
+        tableView.autosaveName = "OpenMTPNative.DeviceBrowser"
+        tableView.autosaveTableColumns = true
+        tableView.sortDescriptors = [NSSortDescriptor(key: SortKey.name.rawValue, ascending: true)]
 
-        func column(_ id: String, _ title: String, _ width: CGFloat) {
-            let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-            c.title = title
-            c.width = width
-            // Click-to-sort (lists-and-tables.md › Desktop).
-            c.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true)
-            tableView.addTableColumn(c)
+        func column(_ id: SortKey, _ title: String, _ width: CGFloat,
+                    resizesWithWindow: Bool) {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id.rawValue))
+            column.title = title
+            column.width = width
+            column.minWidth = 60
+            column.sortDescriptorPrototype = NSSortDescriptor(key: id.rawValue, ascending: true)
+            column.resizingMask = resizesWithWindow
+                ? [.autoresizingMask, .userResizingMask]
+                : [.userResizingMask]
+            tableView.addTableColumn(column)
         }
-        // Column widths are set manually in viewDidLayout (system
-        // autoresizing styles misbehave with our programmatic layout).
-        tableView.columnAutoresizingStyle = .noColumnAutoresizing
-        column("name", "Name", 240)
-        column("size", "Size", 95)
-        column("modified", "Modified", 150)
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        layoutColumns()
-    }
-
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        layoutColumns()
-    }
-
-    private func layoutColumns() {
-        guard tableView.tableColumns.count == 3 else { return }
-        // Visible width = clip view bounds. (tableView.bounds.width is the
-        // total column content width and would feedback-loop the math.)
-        let visibleWidth = tableView.enclosingScrollView?.contentView.bounds.width
-            ?? tableView.superview?.bounds.width
-            ?? tableView.bounds.width
-        let available = visibleWidth - 16 // vertical scroller allowance
-        guard available > 200 else { return }
-        let nameWidth = max(140, available - 95 - 150)
-        if abs(tableView.tableColumns[0].width - nameWidth) > 1 {
-            tableView.tableColumns[0].width = nameWidth
+        column(.name, "Name", 320, resizesWithWindow: true)
+        column(.modified, "Date Modified", 150, resizesWithWindow: false)
+        column(.size, "Size", 90, resizesWithWindow: false)
+        column(.kind, "Kind", 110, resizesWithWindow: false)
+        // Finder's header is a quiet secondary caption, not a bold
+        // white label. Set the attributed string too: the full-width
+        // table style draws the header from it and largely ignores
+        // headerCell.font/textColor on its own.
+        let headerFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        for column in tableView.tableColumns {
+            column.headerCell.font = headerFont
+            column.headerCell.textColor = .secondaryLabelColor
+            column.headerCell.attributedStringValue = NSAttributedString(
+                string: column.title,
+                attributes: [.font: headerFont, .foregroundColor: NSColor.secondaryLabelColor])
         }
-        if ProcessInfo.processInfo.environment["OPENMTP_DEBUG"] == "1" {
-            FileHandle.standardError.write(Data(
-                "[OpenMTPNative/layout] \(paneTitle()) visible=\(Int(visibleWidth)) name=\(Int(nameWidth))\n".utf8))
-        }
+        tableView.sortDescriptors = [NSSortDescriptor(key: SortKey.name.rawValue, ascending: true)]
     }
 
     // MARK: Table state helpers
@@ -232,12 +288,14 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     }
 
     func refreshTable(status: String? = nil) {
+        let selectedPaths = Set(selectedItems.map(\.path))
         tableView.reloadData()
-        layoutColumns()
-        // Normal refresh text is never an error: always reset color
-        // (a previous showStatus(isError: true) used to stick red).
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.stringValue = status ?? defaultStatusText()
+        restoreSelection(selectedPaths)
+        if let status {
+            showStatus(status)
+        } else {
+            refreshStatus()
+        }
         selectionChanged()
     }
 
@@ -248,11 +306,45 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         return text
     }
 
-    func tableView(_ tableView: NSTableView, sortDescriptorDidChange newDescriptors: [NSSortDescriptor]) {
-        guard let descriptor = newDescriptors.first, let key = descriptor.key,
-              let sortKey = SortKey(rawValue: key) else { return }
+    func refreshStatus() {
+        statusResetWorkItem?.cancel()
+        statusResetWorkItem = nil
+        statusLabel.stringValue = defaultStatusText()
+        statusLabel.textColor = .secondaryLabelColor
+    }
+
+    /// Shows a transient status message (errors stay until the next
+    /// selection/refresh so they cannot be missed).
+    func showStatus(_ text: String, isError: Bool = false) {
+        statusResetWorkItem?.cancel()
+        statusResetWorkItem = nil
+        statusLabel.stringValue = text
+        statusLabel.textColor = isError ? .systemRed : .secondaryLabelColor
+        guard !isError else { return }
+        let work = DispatchWorkItem { [weak self] in self?.refreshStatus() }
+        statusResetWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard let descriptor = tableView.sortDescriptors.first,
+              let key = descriptor.key, let sortKey = SortKey(rawValue: key) else { return }
         self.sortKey = sortKey
         self.sortAscending = descriptor.ascending
+        resortItems()
+    }
+
+    func setSort(_ key: SortKey, ascending: Bool? = nil) {
+        if let ascending {
+            sortAscending = ascending
+        } else if sortKey == key {
+            sortAscending.toggle()
+        } else {
+            sortAscending = true
+        }
+        sortKey = key
+        let descriptor = NSSortDescriptor(key: key.rawValue, ascending: sortAscending)
+        tableView.sortDescriptors = [descriptor]
         resortItems()
     }
 
@@ -260,21 +352,19 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     /// unfiltered backing list override to re-filter after sorting.
     func resortItems() {
         items = applySort(items)
-        tableView.reloadData()
+        refreshTable()
     }
 
     func applySort(_ items: [PaneItem]) -> [PaneItem] {
-        let ascending = sortAscending
-        let key = sortKey
-        return sortedFoldersFirst(items, key: key, ascending: ascending)
+        sortedFoldersFirst(items, key: sortKey, ascending: sortAscending)
     }
 
-    func sortedFoldersFirst(_ items: [PaneItem], key: SortKey = .name, ascending: Bool = true) -> [PaneItem] {
+    func sortedFoldersFirst(_ items: [PaneItem], key: SortKey = .name,
+                            ascending: Bool = true) -> [PaneItem] {
         items.sorted {
             if $0.isFolder != $1.isFolder { return $0.isFolder }
-            let cmp: ComparisonResult
-            switch key {
-            case .name:
+            var cmp: ComparisonResult
+            switch key {            case .name:
                 cmp = $0.name.localizedStandardCompare($1.name)
             case .size:
                 cmp = $0.sizeBytes < $1.sizeBytes ? .orderedAscending
@@ -283,14 +373,34 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
                 let lhs = $0.modified ?? .distantPast
                 let rhs = $1.modified ?? .distantPast
                 cmp = lhs.compare(rhs)
+            case .kind:
+                cmp = $0.kindText.localizedStandardCompare($1.kindText)
+            }
+            if cmp == .orderedSame && key != .name {
+                cmp = $0.name.localizedStandardCompare($1.name)
             }
             return ascending ? cmp == .orderedAscending : cmp == .orderedDescending
         }
     }
 
-    func showStatus(_ text: String, isError: Bool = false) {
-        statusLabel.stringValue = text
-        statusLabel.textColor = isError ? .systemRed : .secondaryLabelColor
+    func restoreSelection(_ paths: Set<String>) {
+        guard !paths.isEmpty else { return }
+        let indexes = IndexSet(items.enumerated().compactMap {
+            paths.contains($0.element.path) ? $0.offset : nil
+        })
+        tableView.selectRowIndexes(indexes, byExtendingSelection: false)
+    }
+
+    func selectItem(atPath path: String) {
+        guard let index = items.firstIndex(where: { $0.path == path }) else { return }
+        tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        tableView.scrollRowToVisible(index)
+    }
+
+    func scrollToTop() {
+        guard let scroll = contentScrollView else { return }
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     @objc func handleUp() {}
@@ -302,19 +412,32 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         openItem(items[row])
     }
 
-    // MARK: Keyboard shortcuts (dispatched via main-menu key equivalents;
-    // the pane whose table is first responder receives them first)
+    func openSelectedItem() {
+        guard selectedItems.count == 1, let item = selectedItems.first, item.isFolder else { return }
+        openItem(item)
+    }
+
+    // MARK: Keyboard shortcuts (dispatched via main-menu key equivalents
+    // and BrowserTableView; the pane whose table is first responder
+    // receives them first)
 
     @objc func keyNewFolder(_ sender: Any?) { createNewFolder() }
     @objc func keyRename(_ sender: Any?) { renameSelected() }
     @objc func keyDelete(_ sender: Any?) { deleteSelected() }
     @objc func keyRefreshPanel(_ sender: Any?) { reload() }
-    @objc func keyCopySelection(_ sender: Any?) { copySelected() }
-    @objc func keyPasteSelection(_ sender: Any?) { pasteStaged() }
+    @objc func keyOpenSelection(_ sender: Any?) { openSelectedItem() }
+
+    /// Standard Edit menu actions: while a text field is being edited its
+    /// field editor handles copy:/paste: first; otherwise these copy the
+    /// file selection or upload the clipboard's local files.
+    @objc func copy(_ sender: Any?) { copySelected() }
+    @objc func paste(_ sender: Any?) { pasteStaged() }
 
     // MARK: Dialogs
 
-    func promptForText(title: String, message: String, initial: String) -> String? {
+    func promptForText(title: String, message: String, initial: String,
+                       selectBaseName: Bool = false) async -> String? {
+        guard let window = view.window else { return nil }
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = title
@@ -324,47 +447,74 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         alert.accessoryView = field
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        field.selectText(nil)
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
+        alert.window.initialFirstResponder = field
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { response in
+                guard response == .alertFirstButtonReturn else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: value.isEmpty ? nil : value)
+            }
+            DispatchQueue.main.async {
+                field.selectText(nil)
+                guard selectBaseName, let editor = field.currentEditor() else { return }
+                let base = (initial as NSString).deletingPathExtension
+                if !base.isEmpty, base != initial {
+                    editor.selectedRange = NSRange(location: 0, length: (base as NSString).length)
+                }
+            }
+        }
     }
 
-    func confirmAction(title: String, message: String, confirmTitle: String = "Delete") -> Bool {
+    func confirmAction(title: String, message: String,
+                       confirmTitle: String = "Delete") async -> Bool {
+        guard let window = view.window else { return false }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: confirmTitle)
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        return alert.runModal() == .alertFirstButtonReturn
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { response in
+                continuation.resume(returning: response == .alertFirstButtonReturn)
+            }
+        }
     }
 
-    func showError(_ message: String) {
+    func showError(_ message: String) async {
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = "Something went wrong"
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        if let window = view.window, window.attachedSheet == nil {
+            await withCheckedContinuation { continuation in
+                alert.beginSheetModal(for: window) { _ in continuation.resume() }
+            }
+        } else {
+            alert.runModal()
+        }
     }
 
-    func menuItem(_ title: String, action: Selector, enabled: Bool = true) -> NSMenuItem {
+    func menuItem(_ title: String, action: Selector, symbol: String? = nil,
+                  enabled: Bool = true) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
         item.isEnabled = enabled
+        if let symbol { item.image = Controls.menuImage(symbol) }
         return item
     }
 
     // MARK: Dragging helpers
 
     func draggedFileURLs(_ info: NSDraggingInfo) -> [URL] {
-        let pb = info.draggingPasteboard
-        if let urls = pb.readObjects(forClasses: [NSURL.self],
-                                     options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]) as? [URL] {
+        let pasteboard = info.draggingPasteboard
+        if let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]) as? [URL] {
             return urls
         }
         return []
@@ -382,15 +532,16 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
     // MARK: NSTableViewDelegate
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        statusLabel.stringValue = defaultStatusText()
-        statusLabel.textColor = .secondaryLabelColor
+        refreshStatus()
         selectionChanged()
     }
 
     func tableView(_ tableView: NSTableView, menuFor event: NSEvent) -> NSMenu? {
         let point = tableView.convert(event.locationInWindow, from: nil)
         let row = tableView.row(at: point)
-        guard row >= 0, row < items.count else { return nil }
+        guard row >= 0, row < items.count else {
+            return makeBackgroundContextMenu()
+        }
         if !tableView.selectedRowIndexes.contains(row) {
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
@@ -414,59 +565,98 @@ class BrowserPaneViewController: NSViewController, NSTableViewDataSource, NSTabl
         return performDrop(info, on: target)
     }
 
+    // MARK: View-based cells (reused — large camera folders are common)
+
+    private static let nameCellID = NSUserInterfaceItemIdentifier("NameCell")
+    private static let modifiedCellID = NSUserInterfaceItemIdentifier("ModifiedCell")
+    private static let sizeCellID = NSUserInterfaceItemIdentifier("SizeCell")
+    private static let kindCellID = NSUserInterfaceItemIdentifier("KindCell")
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard row >= 0, row < items.count else { return nil }
+        guard row >= 0, row < items.count, let tableColumn else { return nil }
         let item = items[row]
-        switch tableColumn?.identifier.rawValue {
-        case "size":
-            return Self.textCell(item.isFolder ? "—" : item.sizeText)
-        case "modified":
-            return Self.textCell(item.modifiedText)
+        switch tableColumn.identifier.rawValue {
+        case SortKey.name.rawValue:
+            let cell = nameCell(in: tableView)
+            cell.textField?.stringValue = item.name
+            cell.textField?.toolTip = item.name
+            cell.imageView?.image = FileIconProvider.shared.icon(for: item)
+            return cell
+        case SortKey.modified.rawValue:
+            let cell = textCell(in: tableView, identifier: Self.modifiedCellID, alignment: .left)
+            cell.textField?.stringValue = item.modifiedText
+            cell.textField?.toolTip = item.fullModifiedText
+            return cell
+        case SortKey.size.rawValue:
+            let cell = textCell(in: tableView, identifier: Self.sizeCellID, alignment: .right)
+            cell.textField?.stringValue = item.sizeText
+            cell.textField?.toolTip = nil
+            return cell
+        case SortKey.kind.rawValue:
+            let cell = textCell(in: tableView, identifier: Self.kindCellID, alignment: .left)
+            cell.textField?.stringValue = item.kindText
+            cell.textField?.toolTip = nil
+            return cell
         default:
-            let container = NSView()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            let icon = NSImageView()
-            icon.translatesAutoresizingMaskIntoConstraints = false
-            icon.image = Self.icon(for: item)
-            icon.contentTintColor = item.isFolder ? .controlAccentColor : .secondaryLabelColor
-            let label = NSTextField(labelWithString: item.name)
-            label.font = .preferredFont(forTextStyle: .body)
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.lineBreakMode = .byTruncatingTail
-            container.addSubview(icon)
-            container.addSubview(label)
-            NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 4),
-                icon.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-                icon.widthAnchor.constraint(equalToConstant: 16),
-                icon.heightAnchor.constraint(equalToConstant: 16),
-                label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-                label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -4),
-                label.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            ])
-            return container
+            return nil
         }
     }
 
-    static func icon(for item: PaneItem) -> NSImage? {
-        let name = item.isFolder ? "folder.fill" : "doc.fill"
-        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+    private func nameCell(in tableView: NSTableView) -> NSTableCellView {
+        if let cell = tableView.makeView(withIdentifier: Self.nameCellID, owner: self) as? NSTableCellView {
+            return cell
+        }
+        let cell = NSTableCellView()
+        cell.identifier = Self.nameCellID
+
+        let icon = NSImageView()
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.imageScaling = .scaleProportionallyDown
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let label = NSTextField(labelWithString: "")
+        label.font = .preferredFont(forTextStyle: .body)
+        label.lineBreakMode = .byTruncatingMiddle
+        label.usesSingleLineMode = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        cell.addSubview(icon)
+        cell.addSubview(label)
+        cell.imageView = icon
+        cell.textField = label
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+            icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
     }
 
-    static func textCell(_ string: String) -> NSView {
-        let field = NSTextField(labelWithString: string)
-        field.font = .preferredFont(forTextStyle: .body)
-        field.translatesAutoresizingMaskIntoConstraints = false
-        field.lineBreakMode = .byTruncatingTail
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(field)
+    private func textCell(in tableView: NSTableView, identifier: NSUserInterfaceItemIdentifier,
+                          alignment: NSTextAlignment) -> NSTableCellView {
+        if let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView {
+            return cell
+        }
+        let cell = NSTableCellView()
+        cell.identifier = identifier
+        let label = NSTextField(labelWithString: "")
+        label.font = .preferredFont(forTextStyle: .body)
+        label.alignment = alignment
+        label.lineBreakMode = .byTruncatingTail
+        label.usesSingleLineMode = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(label)
+        cell.textField = label
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 4),
-            field.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -4),
-            field.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
-        return container
+        return cell
     }
 }

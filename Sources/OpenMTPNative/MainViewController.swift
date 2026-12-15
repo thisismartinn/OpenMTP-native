@@ -1,219 +1,99 @@
 import AppKit
 import MTPDomain
 
-/// Main window content: one device browser pane on top, transfer progress
-/// bar at the bottom. (The local-disk pane was removed for simplicity —
-/// uploads use a file picker or Finder drag-and-drop, downloads land in
-/// a chosen folder; see DevicePaneViewController.)
-final class MainViewController: NSViewController, NSToolbarDelegate {
+/// Main window content: one device browser pane on top and a compact
+/// transfer bar at the bottom. The toolbar follows Finder's arrangement:
+/// Back/Forward, a two-line title, then the file actions and search.
+final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemValidation {
     private let devicePane = DevicePaneViewController()
     private let coordinator = TransferCoordinator()
+    private let transferBar = TransferBarView()
+    private let titleView = ToolbarTitleView()
 
-    // Transfer bar
-    private let transferTitle = NSTextField(labelWithString: "")
-    private let transferDetail = NSTextField(labelWithString: "")
-    private let progressIndicator = NSProgressIndicator()
-    private let cancelButton = NSButton()
-    private let dismissButton = NSButton()
-    private var barHeightConstraint: NSLayoutConstraint?
     private var searchToolbarItem: NSToolbarItem?
-    private var deviceTitleLabel: NSTextField?
-    private var searchCollapsedView: NSView?
     private var searchExpandedView: NSView?
+    private static let searchImage = Controls.symbolImage(
+        "magnifyingglass", pointSize: 15, weight: .regular, label: "Search")
+    private var transferDismissToken = 0
 
     private static let connectItemID = NSToolbarItem.Identifier("connect")
     private static let refreshItemID = NSToolbarItem.Identifier("refreshAll")
     private static let uploadItemID = NSToolbarItem.Identifier("upload")
     private static let downloadItemID = NSToolbarItem.Identifier("download")
     private static let folderItemID = NSToolbarItem.Identifier("downloadFolder")
+    private static let newFolderItemID = NSToolbarItem.Identifier("newFolder")
     private static let upItemID = NSToolbarItem.Identifier("up")
     private static let searchItemID = NSToolbarItem.Identifier("search")
     private static let deleteItemID = NSToolbarItem.Identifier("delete")
     private static let backItemID = NSToolbarItem.Identifier("back")
     private static let forwardItemID = NSToolbarItem.Identifier("forward")
-    private static let titleItemID = NSToolbarItem.Identifier("deviceTitle")
+    private static let titleItemID = NSToolbarItem.Identifier("title")
+
+    private static let trailingItemIDs: [NSToolbarItem.Identifier] = [
+        uploadItemID, downloadItemID, deleteItemID, searchItemID,
+    ]
 
     override func loadView() {
         let root = NSView()
         root.translatesAutoresizingMaskIntoConstraints = false
         view = root
 
-        // --- Device browser (full width) ---
         addChild(devicePane)
-        let paneView = devicePane.view
-        paneView.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(paneView)
-
-        // --- Transfer bar ---
-        let bar = NSView()
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.wantsLayer = true
-        bar.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        root.addSubview(bar)
-
-        transferTitle.font = .boldSystemFont(ofSize: 12)
-        transferTitle.lineBreakMode = .byTruncatingTail
-        transferTitle.translatesAutoresizingMaskIntoConstraints = false
-        transferDetail.font = .systemFont(ofSize: 11)
-        transferDetail.textColor = .secondaryLabelColor
-        transferDetail.lineBreakMode = .byTruncatingTail
-        transferDetail.translatesAutoresizingMaskIntoConstraints = false
-
-        progressIndicator.translatesAutoresizingMaskIntoConstraints = false
-        progressIndicator.style = .bar
-        progressIndicator.isIndeterminate = false
-        progressIndicator.minValue = 0
-        progressIndicator.maxValue = 100
-        progressIndicator.controlSize = .small
-
-        BrowserPaneViewController.configureIconButton(
-            cancelButton, symbol: "xmark", toolTip: "Cancel transfer")
-        cancelButton.target = self
-        cancelButton.action = #selector(handleCancelTransfer)
-        BrowserPaneViewController.configureIconButton(
-            dismissButton, symbol: "xmark", toolTip: "Hide transfer bar")
-        dismissButton.target = self
-        dismissButton.action = #selector(handleDismissTransfer)
-
-        // Single-row compact bar: title + detail on one line.
-        let textStack = NSStackView(views: [transferTitle, transferDetail])
-        textStack.orientation = .horizontal
-        textStack.alignment = .centerY
-        textStack.spacing = 8
-        transferTitle.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        transferDetail.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-        textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let row = NSStackView(views: [textStack, progressIndicator, cancelButton, dismissButton])
-        row.orientation = .horizontal
-        row.spacing = 10
-        row.alignment = .centerY
-        row.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(row)
-
-        progressIndicator.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
-
-        let height = bar.heightAnchor.constraint(equalToConstant: 0)
-        barHeightConstraint = height
-        NSLayoutConstraint.activate([
-            paneView.topAnchor.constraint(equalTo: root.topAnchor),
-            paneView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            paneView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            paneView.bottomAnchor.constraint(equalTo: bar.topAnchor),
-
-            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            bar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            height,
-
-            row.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
-            row.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
-            row.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-        ])
-
-        coordinator.onStateChange = { [weak self] state in
-            self?.applyTransferState(state)
-        }
         devicePane.transferEnqueuer = { [weak self] request in
             self?.coordinator.enqueue(request)
         }
-        // Toolbar actions only make sense while a device is connected;
-        // hide them (not just disable) in the disconnected empty state.
         devicePane.onConnectionStateChanged = { [weak self] connected in
             self?.applyToolbarVisibility(connected)
         }
         devicePane.onSearchEscape = { [weak self] in
             self?.collapseSearch()
         }
-        devicePane.onPathChanged = { [weak self] in
-            self?.updateNavigationVisibility()
+        devicePane.onTitleChanged = { [weak self] title, subtitle in
+            guard let self else { return }
+            self.titleView.update(title: title, subtitle: subtitle,
+                                  toolTip: self.devicePane.isConnected
+                                      ? "\(subtitle):\(self.devicePane.currentDevicePath)" : nil)
+            self.view.window?.title = title
         }
-        devicePane.onWindowTitleChanged = { [weak self] title in
-            self?.deviceTitleLabel?.stringValue = title
-        }
-        applyToolbarVisibility(false)
-    }
 
-    private func applyToolbarVisibility(_ connected: Bool) {
-        guard let toolbar = view.window?.toolbar else { return }
-        // Back/Forward are managed separately below (leading edge);
-        // excluding them here preserves their initial leading placement.
-        let actionIDs: Set<NSToolbarItem.Identifier> = [
-            Self.upItemID, Self.uploadItemID, Self.downloadItemID, Self.deleteItemID,
-            Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.searchItemID,
-        ]
-        // NSToolbarItem.isVisible is read-only; visibility is managed by
-        // inserting/removing items. Rebuild the action group in order.
-        // (Index-based removal: removeItem(identifier:) is macOS 15+.)
-        var index = 0
-        while index < toolbar.items.count {
-            if actionIDs.contains(toolbar.items[index].itemIdentifier) {
-                toolbar.removeItem(at: index)
-            } else {
-                index += 1
-            }
-        }
-        if connected {
-            var position = toolbar.items.count
-            for id in toolbarDefaultItemIdentifiers(toolbar) where actionIDs.contains(id) {
-                toolbar.insertItem(withItemIdentifier: id, at: position)
-                position += 1
-            }
-        }
-        toolbar.validateVisibleItems()
-        updateNavigationVisibility()
-    }
+        let paneView = devicePane.view
+        paneView.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(paneView)
 
-    /// Back/Forward sit at the leading edge (indices 0/1, like Finder's
-    /// pill before the title) and appear only when usable: Back when
-    /// history exists behind, Forward when ahead. Managed separately
-    /// from the trailing action rebuild above so their leading
-    /// placement survives connect/disconnect cycles.
-    private func updateNavigationVisibility() {
-        guard let toolbar = view.window?.toolbar else { return }
-        func removeItem(_ id: NSToolbarItem.Identifier) {
-            var index = 0
-            while index < toolbar.items.count {
-                if toolbar.items[index].itemIdentifier == id {
-                    toolbar.removeItem(at: index)
-                } else {
-                    index += 1
-                }
-            }
+        transferBar.onCancel = { [weak self] in self?.coordinator.cancelActive() }
+        transferBar.onDismiss = { [weak self] in self?.coordinator.dismiss() }
+        root.addSubview(transferBar)
+
+        NSLayoutConstraint.activate([
+            paneView.topAnchor.constraint(equalTo: root.topAnchor),
+            paneView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            paneView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            paneView.bottomAnchor.constraint(equalTo: transferBar.topAnchor),
+
+            transferBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            transferBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            transferBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+
+        coordinator.onStateChange = { [weak self] state in
+            Task { @MainActor in self?.applyTransferState(state) }
         }
-        removeItem(Self.backItemID)
-        removeItem(Self.forwardItemID)
-        if devicePane.isConnected {
-            if devicePane.canGoForward {
-                toolbar.insertItem(withItemIdentifier: Self.forwardItemID, at: 0)
-            }
-            if devicePane.canGoBack {
-                toolbar.insertItem(withItemIdentifier: Self.backItemID, at: 0)
-            }
-        }
-        toolbar.validateVisibleItems()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        updateNavigationVisibility()
+        titleView.update(title: devicePane.displayTitle, subtitle: devicePane.displaySubtitle,
+                         toolTip: devicePane.isConnected
+                             ? "\(devicePane.displaySubtitle):\(devicePane.currentDevicePath)" : nil)
+        applyToolbarVisibility(devicePane.isConnected)
     }
 
-    // MARK: Transfer bar state
-
-    private var transferDismissToken = 0
+    // MARK: Transfer bar
 
     private func applyTransferState(_ state: TransferUIState) {
         transferDismissToken += 1
         let token = transferDismissToken
-        transferTitle.stringValue = state.title
-        transferTitle.textColor = state.isError ? .systemRed : .labelColor
-        transferDetail.stringValue = state.detail
-        progressIndicator.doubleValue = Double(state.progressPercent)
-        cancelButton.isHidden = !state.canCancel
-        dismissButton.isHidden = state.isActive
-        barHeightConstraint?.constant = state.isVisible ? 36 : 0
+        transferBar.apply(state)
         view.needsLayout = true
         // Completed transfers dismiss themselves; failures stay
         // until manually dismissed. A newer state cancels the timer.
@@ -225,191 +105,229 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         }
     }
 
-    @objc func handleCancelTransfer() { coordinator.cancelActive() }
-    @objc func handleDismissTransfer() { coordinator.dismiss() }
+    // MARK: Toolbar visibility & validation
 
-    // MARK: Toolbar actions
-
-    @objc func toolbarConnectDevice() { devicePane.connect(force: true) }
-    @objc func toolbarRefreshAll() { devicePane.reload() }
-
-    // MARK: NSToolbarDelegate
-
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        // Adjacent items: each action is a fixed-width (40pt) custom
-        // view item, so center-to-center spacing is uniform and wide.
-        // Back leads (shown only when there is history to go back to);
-        // Upload/Download/Delete/Search trail. Folder/Connect/Refresh
-        // live in the File menu / customization palette.
-        [Self.backItemID, Self.forwardItemID, Self.titleItemID, .flexibleSpace, Self.uploadItemID, Self.downloadItemID,
-         Self.deleteItemID, Self.searchItemID]
+    /// The file actions and search exist only while a device is
+    /// connected (minimal disconnected state). Back/Forward and the
+    /// title stay put so the leading arrangement never shifts.
+    private func applyToolbarVisibility(_ connected: Bool) {
+        guard let toolbar = view.window?.toolbar else { return }
+        if !connected {
+            collapseSearch()
+        }
+        var index = 0
+        while index < toolbar.items.count {
+            if Self.trailingItemIDs.contains(toolbar.items[index].itemIdentifier) {
+                toolbar.removeItem(at: index)
+            } else {
+                index += 1
+            }
+        }
+        if connected {
+            // Insert before the trailing .space so Search never ends
+            // up flush with the window edge.
+            var insertAt = toolbar.items.count
+            if toolbar.items.last?.itemIdentifier == .space {
+                insertAt -= 1
+            }
+            for id in Self.trailingItemIDs {
+                toolbar.insertItem(withItemIdentifier: id, at: insertAt)
+                insertAt += 1
+            }
+        }
+        toolbar.validateVisibleItems()
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        if item.itemIdentifier == Self.backItemID { return devicePane.canGoBack }
-        if item.itemIdentifier == Self.forwardItemID { return devicePane.canGoForward }
         switch item.itemIdentifier {
-        case Self.uploadItemID:
+        case Self.backItemID: return devicePane.canGoBack
+        case Self.forwardItemID: return devicePane.canGoForward
+        case Self.uploadItemID, Self.newFolderItemID, Self.refreshItemID, Self.connectItemID:
             return devicePane.isConnected
         case Self.downloadItemID, Self.deleteItemID:
             return devicePane.isConnected && devicePane.hasSelection
         case Self.upItemID:
             return devicePane.isConnected && devicePane.currentDevicePath != "/"
+        case Self.searchItemID:
+            return devicePane.isConnected
         default:
             return true
         }
     }
 
+    // MARK: NSToolbarDelegate
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.space, Self.backItemID, Self.forwardItemID, .space, Self.titleItemID, .flexibleSpace]
+            + Self.trailingItemIDs + [.space]
+    }
+
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        // Customization palette includes the menu-only actions too.
-        toolbarDefaultItemIdentifiers(toolbar) + [Self.folderItemID, Self.connectItemID, Self.refreshItemID, Self.upItemID]
+        toolbarDefaultItemIdentifiers(toolbar) + [
+            Self.newFolderItemID, Self.folderItemID, Self.connectItemID,
+            Self.refreshItemID, Self.upItemID,
+        ]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch itemIdentifier {
-        case Self.connectItemID:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            return makeToolbarItem(itemIdentifier, label: "Connect Device",
-                                   symbol: "iphone",
-                                   toolTip: "Connect to the Android device (mock only if OPENMTP_USE_MOCK_DEVICE=1)",
-                                   target: self, action: #selector(toolbarConnectDevice))
-        case Self.refreshItemID:
-            return makeToolbarItem(itemIdentifier, label: "Refresh",
-                                   symbol: "arrow.clockwise",
-                                   toolTip: "Refresh the device pane",
-                                   target: self, action: #selector(toolbarRefreshAll))
-        case Self.uploadItemID:
-            return makeToolbarItem(itemIdentifier, label: "Upload",
-                                   symbol: "square.and.arrow.up",
-                                   toolTip: "Upload files from this Mac…",
-                                   target: devicePane, action: #selector(DevicePaneViewController.handleUploadPanel))
-        case Self.downloadItemID:
-            return makeToolbarItem(itemIdentifier, label: "Download",
-                                   symbol: "square.and.arrow.down",
-                                   toolTip: "Download selection to this Mac",
-                                   target: devicePane, action: #selector(DevicePaneViewController.handleDownload))
-        case Self.folderItemID:
-            return makeToolbarItem(itemIdentifier, label: "Download Folder",
-                                   symbol: "folder",
-                                   toolTip: "Choose Download Folder…",
-                                   target: devicePane, action: #selector(DevicePaneViewController.handleChooseDownloadFolder))
-        case Self.deleteItemID:
-            return makeToolbarItem(itemIdentifier, label: "Delete",
-                                   symbol: "trash",
-                                   toolTip: "Delete selected items",
-                                   target: devicePane, action: #selector(BrowserPaneViewController.keyDelete(_:)))
         case Self.backItemID:
-            return makeToolbarItem(itemIdentifier, label: "Back",
-                                   symbol: "chevron.left",
-                                   toolTip: "Back",
-                                   target: devicePane, action: #selector(DevicePaneViewController.handleBack))
-        case Self.titleItemID:
-            // Device name as a toolbar label (window title text itself
-            // is hidden; the trait ordering places this right after
-            // Back/Forward at the leading edge, Finder-style).
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Device"
-            item.paletteLabel = "Device"
-            let label = NSTextField(labelWithString: deviceTitleLabel?.stringValue ?? "Android Device")
-            label.font = .preferredFont(forTextStyle: .headline)
-            label.lineBreakMode = .byTruncatingTail
-            label.translatesAutoresizingMaskIntoConstraints = false
-            deviceTitleLabel = label
-            item.view = label
-            return item
+            return makeToolbarItem(itemIdentifier, label: "Back", symbol: "chevron.left",
+                                   pointSize: 16, weight: .medium,
+                                   toolTip: "Back", action: #selector(toolbarBack(_:)))
         case Self.forwardItemID:
-            return makeToolbarItem(itemIdentifier, label: "Forward",
-                                   symbol: "chevron.right",
-                                   toolTip: "Forward",
-                                   target: devicePane, action: #selector(DevicePaneViewController.handleForward))
+            return makeToolbarItem(itemIdentifier, label: "Forward", symbol: "chevron.right",
+                                   pointSize: 16, weight: .medium,
+                                   toolTip: "Forward", action: #selector(toolbarForward(_:)))
+        case Self.uploadItemID:
+            return makeToolbarItem(itemIdentifier, label: "Upload", symbol: "square.and.arrow.up",
+                                   toolTip: "Upload files from this Mac…",
+                                   action: #selector(toolbarUpload))
+        case Self.downloadItemID:
+            return makeToolbarItem(itemIdentifier, label: "Download", symbol: "square.and.arrow.down",
+                                   toolTip: "Download the selection to this Mac",
+                                   action: #selector(toolbarDownload))
+        case Self.deleteItemID:
+            return makeToolbarItem(itemIdentifier, label: "Delete", symbol: "trash",
+                                   toolTip: "Delete the selected items",
+                                   action: #selector(toolbarDelete))
+        case Self.newFolderItemID:
+            return makeToolbarItem(itemIdentifier, label: "New Folder", symbol: "folder.badge.plus",
+                                   toolTip: "New Folder", action: #selector(toolbarNewFolder))
+        case Self.refreshItemID:
+            return makeToolbarItem(itemIdentifier, label: "Refresh", symbol: "arrow.clockwise",
+                                   toolTip: "Refresh", action: #selector(toolbarRefresh))
+        case Self.connectItemID:
+            return makeToolbarItem(itemIdentifier, label: "Connect Device", symbol: "iphone",
+                                   toolTip: "Connect to the Android device",
+                                   action: #selector(toolbarConnect))
         case Self.upItemID:
-            return makeToolbarItem(itemIdentifier, label: "Up",
-                                   symbol: "chevron.up",
-                                   toolTip: "Up one folder",
-                                   target: devicePane, action: #selector(BrowserPaneViewController.handleUp))
+            return makeToolbarItem(itemIdentifier, label: "Enclosing Folder", symbol: "chevron.up",
+                                   toolTip: "Enclosing Folder", action: #selector(toolbarUp))
+        case Self.folderItemID:
+            return makeToolbarItem(itemIdentifier, label: "Download Folder", symbol: "folder",
+                                   toolTip: "Choose Download Folder…",
+                                   action: #selector(menuChooseDownloadFolder(_:)))
+        case Self.titleItemID:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Title"
+            item.paletteLabel = "Title"
+            item.view = titleView
+            item.minSize = NSSize(width: 120, height: 30)
+            item.maxSize = NSSize(width: 320, height: 30)
+            return item
         case Self.searchItemID:
-            // Finder-style: a magnifier button that expands into a full
-            // search field when clicked (Esc collapses it again).
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Search"
             item.paletteLabel = "Search"
             item.toolTip = "Search in current folder"
+            item.image = Self.searchImage
+            item.isBordered = false
+            item.minSize = NSSize(width: 30, height: 28)
+            item.maxSize = NSSize(width: 30, height: 28)
+            item.target = self
+            item.action = #selector(expandSearch)
             searchToolbarItem = item
-            item.view = collapsedSearchView()
-            item.minSize = NSSize(width: 34, height: 28)
-            item.maxSize = NSSize(width: 34, height: 28)
             return item
-        case .space:
-            return NSToolbarItem(itemIdentifier: itemIdentifier)
+        case .flexibleSpace, .space:
+            return nil
         default:
             return nil
         }
     }
 
-    private static func toolbarSymbol(_ name: String, _ label: String) -> NSImage? {
-        NSImage(systemSymbolName: name, accessibilityDescription: label)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
-    }
-
     private func makeToolbarItem(_ identifier: NSToolbarItem.Identifier, label: String,
-                                 symbol: String, toolTip: String,
-                                 target: AnyObject?, action: Selector) -> NSToolbarItem {
+                                 symbol: String, pointSize: CGFloat = 15,
+                                 weight: NSFont.Weight = .regular,
+                                 toolTip: String, action: Selector) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = label
         item.paletteLabel = label
         item.toolTip = toolTip
-        // Fixed-width custom view: a borderless symbol button centered
-        // in a 34x28 container gives uniform, Finder-tight spacing
-        // that system image items + separators don't provide reliably.
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        let button = NSButton()
-        button.image = Self.toolbarSymbol(symbol, label)
-        button.imagePosition = .imageOnly
-        button.isBordered = false
-        button.toolTip = toolTip
-        button.setAccessibilityLabel(label)
-        button.target = target
-        button.action = action
-        button.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(button)
-        NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: 34),
-            container.heightAnchor.constraint(equalToConstant: 28),
-            button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-        ])
-        item.view = container
-        item.minSize = NSSize(width: 34, height: 28)
-        item.maxSize = NSSize(width: 34, height: 28)
+        item.image = Controls.symbolImage(symbol, pointSize: pointSize, weight: weight, label: label)
+        // Borderless glyphs match Finder's toolbar (toolbars.md › Actions).
+        // A fixed width keeps glyph centres evenly spaced (Finder's
+        // chevrons and action pills are ~30pt centres apart) instead
+        // of crowding by glyph width.
+        item.isBordered = false
+        item.minSize = NSSize(width: 30, height: 28)
+        item.maxSize = NSSize(width: 30, height: 28)
+        item.target = self
+        item.action = action
         return item
     }
 
-    // MARK: Finder-style expanding search
+    // MARK: Toolbar actions
 
-    private func collapsedSearchView() -> NSView {
-        if let searchCollapsedView { return searchCollapsedView }
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        let button = NSButton()
-        button.image = Self.toolbarSymbol("magnifyingglass", "Search")
-        button.imagePosition = .imageOnly
-        button.isBordered = false
-        button.toolTip = "Search in current folder"
-        button.setAccessibilityLabel("Search")
-        button.target = self
-        button.action = #selector(expandSearch)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(button)
-        NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: 34),
-            container.heightAnchor.constraint(equalToConstant: 28),
-            button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-        ])
-        searchCollapsedView = container
-        return container
+    @objc private func toolbarBack(_ sender: Any?) { devicePane.handleBack() }
+    @objc private func toolbarForward(_ sender: Any?) { devicePane.handleForward() }
+    @objc private func toolbarUpload(_ sender: Any?) { devicePane.handleUploadPanel() }
+    @objc private func toolbarDownload(_ sender: Any?) { devicePane.handleDownload() }
+    @objc private func toolbarDelete(_ sender: Any?) { devicePane.deleteSelected() }
+    @objc private func toolbarNewFolder(_ sender: Any?) { devicePane.createNewFolder() }
+    @objc private func toolbarRefresh(_ sender: Any?) { devicePane.reload() }
+    @objc private func toolbarConnect(_ sender: Any?) { devicePane.handleConnect() }
+    @objc private func toolbarUp(_ sender: Any?) { devicePane.handleUp() }
+
+    // MARK: Menu actions (nil-target responder-chain commands)
+
+    @objc func menuConnectDevice(_ sender: Any?) { devicePane.handleConnect() }
+    @objc func menuUpload(_ sender: Any?) { devicePane.handleUploadPanel() }
+    @objc func menuDownload(_ sender: Any?) { devicePane.handleDownload() }
+    @objc func menuChooseDownloadFolder(_ sender: Any?) { devicePane.handleChooseDownloadFolder() }
+    @objc func menuNewFolder(_ sender: Any?) { devicePane.createNewFolder() }
+    @objc func menuRename(_ sender: Any?) { devicePane.renameSelected() }
+    @objc func menuDelete(_ sender: Any?) { devicePane.deleteSelected() }
+    @objc func menuGetInfo(_ sender: Any?) { devicePane.handleGetInfo() }
+    @objc func menuRefresh(_ sender: Any?) { devicePane.reload() }
+    @objc func menuBack(_ sender: Any?) { devicePane.handleBack() }
+    @objc func menuForward(_ sender: Any?) { devicePane.handleForward() }
+    @objc func menuUp(_ sender: Any?) { devicePane.handleUp() }
+    @objc func menuOpenSelection(_ sender: Any?) { devicePane.openSelectedItem() }
+
+    @objc func performFind(_ sender: Any?) { expandSearch() }
+
+    @objc func sortByName(_ sender: Any?) { devicePane.setSort(.name) }
+    @objc func sortByDateModified(_ sender: Any?) { devicePane.setSort(.modified) }
+    @objc func sortBySize(_ sender: Any?) { devicePane.setSort(.size) }
+    @objc func sortByKind(_ sender: Any?) { devicePane.setSort(.kind) }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let selected = devicePane.selectedItems
+        switch menuItem.action {
+        case #selector(menuUpload(_:)), #selector(menuNewFolder(_:)),
+             #selector(menuRefresh(_:)), #selector(performFind(_:)):
+            return devicePane.isConnected
+        case #selector(menuDownload(_:)), #selector(menuDelete(_:)), #selector(menuGetInfo(_:)):
+            return devicePane.isConnected && !selected.isEmpty
+        case #selector(menuRename(_:)):
+            return devicePane.isConnected && selected.count == 1
+        case #selector(menuOpenSelection(_:)):
+            return selected.count == 1 && selected[0].isFolder
+        case #selector(menuBack(_:)):
+            return devicePane.canGoBack
+        case #selector(menuForward(_:)):
+            return devicePane.canGoForward
+        case #selector(menuUp(_:)):
+            return devicePane.isConnected && devicePane.currentDevicePath != "/"
+        case #selector(sortByName(_:)):
+            menuItem.state = devicePane.sortKey == .name ? .on : .off
+            return devicePane.isConnected
+        case #selector(sortByDateModified(_:)):
+            menuItem.state = devicePane.sortKey == .modified ? .on : .off
+            return devicePane.isConnected
+        case #selector(sortBySize(_:)):
+            menuItem.state = devicePane.sortKey == .size ? .on : .off
+            return devicePane.isConnected
+        case #selector(sortByKind(_:)):
+            menuItem.state = devicePane.sortKey == .kind ? .on : .off
+            return devicePane.isConnected
+        default:
+            return true
+        }
     }
+
+    // MARK: Finder-style expanding search
 
     private func expandedSearchView() -> NSView {
         if let searchExpandedView { return searchExpandedView }
@@ -421,8 +339,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         // Circular » button at the leading edge (Finder's expanded-search
         // pattern): tapping it collapses search back to the magnifier.
         let cancel = NSButton()
-        cancel.image = NSImage(systemSymbolName: "chevron.right.2", accessibilityDescription: "Collapse search")?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        cancel.image = Controls.symbolImage("chevron.right.2", pointSize: 11,
+                                            weight: .semibold, label: "Collapse search")
         cancel.imagePosition = .imageOnly
         cancel.bezelStyle = .circular
         cancel.toolTip = "Collapse search (Esc)"
@@ -447,10 +365,10 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     }
 
     @objc private func expandSearch() {
-        guard let item = searchToolbarItem else { return }
+        guard devicePane.isConnected, let item = searchToolbarItem else { return }
         // Other items stay put: the field simply widens in place
         // (toolbar overflow handles narrow windows). The explicit
-        // ✕ inside the expanded container is the way back, plus Esc.
+        // chevron inside the expanded container is the way back, plus Esc.
         item.view = expandedSearchView()
         item.minSize = NSSize(width: 260, height: 28)
         item.maxSize = NSSize(width: 260, height: 28)
@@ -464,9 +382,12 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private func collapseSearch() {
         devicePane.clearSearchAndCollapse()
         guard let item = searchToolbarItem else { return }
-        item.view = collapsedSearchView()
-        item.minSize = NSSize(width: 34, height: 28)
-        item.maxSize = NSSize(width: 34, height: 28)
-        view.window?.makeFirstResponder(devicePane.tableView)
+        item.view = nil
+        item.image = Self.searchImage
+        item.minSize = NSSize(width: 30, height: 28)
+        item.maxSize = NSSize(width: 30, height: 28)
+        if let window = view.window, window.firstResponder === devicePane.makeSearchField() {
+            window.makeFirstResponder(devicePane.tableView)
+        }
     }
 }
