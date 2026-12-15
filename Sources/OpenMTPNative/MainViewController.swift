@@ -12,23 +12,24 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
 
     private var searchToolbarItem: NSToolbarItem?
     private var searchExpandedView: NSView?
+
     /// Stashed while disconnected so the window can drop its toolbar
     /// (and title bar) entirely, then get the same toolbar back.
     private var detachedToolbar: NSToolbar?
     private var sizeBeforeDisconnect: NSSize?
     private var disconnectedSizeApplied: NSSize?
     private static let searchImage = Controls.symbolImage(
-        "magnifyingglass", pointSize: 15, weight: .regular, label: "Search")
+        "magnifyingglass", pointSize: 17, weight: .medium, label: "Search")
     private var transferDismissToken = 0
 
     private static let connectItemID = NSToolbarItem.Identifier("connect")
     private static let refreshItemID = NSToolbarItem.Identifier("refreshAll")
-    private static let uploadItemID = NSToolbarItem.Identifier("upload")
-    private static let downloadItemID = NSToolbarItem.Identifier("download")
     private static let folderItemID = NSToolbarItem.Identifier("downloadFolder")
     private static let newFolderItemID = NSToolbarItem.Identifier("newFolder")
     private static let upItemID = NSToolbarItem.Identifier("up")
     private static let searchItemID = NSToolbarItem.Identifier("search")
+    private static let uploadItemID = NSToolbarItem.Identifier("upload")
+    private static let downloadItemID = NSToolbarItem.Identifier("download")
     private static let deleteItemID = NSToolbarItem.Identifier("delete")
     private static let backItemID = NSToolbarItem.Identifier("back")
     private static let forwardItemID = NSToolbarItem.Identifier("forward")
@@ -236,7 +237,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
     // MARK: NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.space, Self.backItemID, Self.forwardItemID, .space, Self.titleItemID, .flexibleSpace]
+        [Self.backItemID, Self.forwardItemID, .space, Self.titleItemID, .flexibleSpace]
             + Self.trailingItemIDs + [.space]
     }
 
@@ -251,11 +252,11 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
         switch itemIdentifier {
         case Self.backItemID:
             return makeToolbarItem(itemIdentifier, label: "Back", symbol: "chevron.left",
-                                   pointSize: 16, weight: .medium,
+                                   pointSize: 17, weight: .semibold,
                                    toolTip: "Back", action: #selector(toolbarBack(_:)))
         case Self.forwardItemID:
             return makeToolbarItem(itemIdentifier, label: "Forward", symbol: "chevron.right",
-                                   pointSize: 16, weight: .medium,
+                                   pointSize: 17, weight: .semibold,
                                    toolTip: "Forward", action: #selector(toolbarForward(_:)))
         case Self.uploadItemID:
             return makeToolbarItem(itemIdentifier, label: "Upload", symbol: "square.and.arrow.up",
@@ -291,8 +292,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
             item.label = "Title"
             item.paletteLabel = "Title"
             item.view = titleView
-            item.minSize = NSSize(width: 120, height: 30)
-            item.maxSize = NSSize(width: 320, height: 30)
+            item.minSize = NSSize(width: 120, height: 34)
+            item.maxSize = NSSize(width: 320, height: 34)
             return item
         case Self.searchItemID:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -301,8 +302,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
             item.toolTip = "Search in current folder"
             item.image = Self.searchImage
             item.isBordered = false
-            item.minSize = NSSize(width: 30, height: 28)
-            item.maxSize = NSSize(width: 30, height: 28)
+            item.minSize = NSSize(width: 34, height: 32)
+            item.maxSize = NSSize(width: 34, height: 32)
             item.target = self
             item.action = #selector(expandSearch)
             searchToolbarItem = item
@@ -315,21 +316,19 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
     }
 
     private func makeToolbarItem(_ identifier: NSToolbarItem.Identifier, label: String,
-                                 symbol: String, pointSize: CGFloat = 15,
-                                 weight: NSFont.Weight = .regular,
+                                 symbol: String, pointSize: CGFloat = 17,
+                                 weight: NSFont.Weight = .medium,
                                  toolTip: String, action: Selector) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = label
         item.paletteLabel = label
         item.toolTip = toolTip
         item.image = Controls.symbolImage(symbol, pointSize: pointSize, weight: weight, label: label)
-        // Borderless glyphs match Finder's toolbar (toolbars.md › Actions).
-        // A fixed width keeps glyph centres evenly spaced (Finder's
-        // chevrons and action pills are ~30pt centres apart) instead
-        // of crowding by glyph width.
+        // Native borderless glyphs at a fixed item width so centres
+        // stay evenly spaced (~32pt) regardless of glyph width.
         item.isBordered = false
-        item.minSize = NSSize(width: 30, height: 28)
-        item.maxSize = NSSize(width: 30, height: 28)
+        item.minSize = NSSize(width: 32, height: 30)
+        item.maxSize = NSSize(width: 32, height: 30)
         item.target = self
         item.action = action
         return item
@@ -462,8 +461,8 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
         guard let item = searchToolbarItem else { return }
         item.view = nil
         item.image = Self.searchImage
-        item.minSize = NSSize(width: 30, height: 28)
-        item.maxSize = NSSize(width: 30, height: 28)
+        item.minSize = NSSize(width: 34, height: 32)
+        item.maxSize = NSSize(width: 34, height: 32)
         if let window = view.window, window.firstResponder === devicePane.makeSearchField() {
             window.makeFirstResponder(devicePane.tableView)
         }

@@ -11,13 +11,13 @@ final class ToolbarTitleView: NSView {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.usesSingleLineMode = true
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        subtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.usesSingleLineMode = true
@@ -39,7 +39,7 @@ final class ToolbarTitleView: NSView {
             stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
             widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
             widthAnchor.constraint(lessThanOrEqualToConstant: 320),
-            heightAnchor.constraint(equalToConstant: 30),
+            heightAnchor.constraint(equalToConstant: 34),
         ])
     }
 
