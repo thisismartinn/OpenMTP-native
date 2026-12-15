@@ -107,23 +107,36 @@ final class MainViewController: NSViewController, NSToolbarDelegate, NSMenuItemV
 
     // MARK: Toolbar visibility & validation
 
-    /// The file actions and search exist only while a device is
-    /// connected (minimal disconnected state). Back/Forward and the
-    /// title stay put so the leading arrangement never shifts.
+    /// The title, file actions and search exist only while a device
+    /// is connected (minimal disconnected state: the empty-state
+    /// heading already says everything). Back/Forward stay put,
+    /// disabled, so the leading arrangement never shifts.
     private func applyToolbarVisibility(_ connected: Bool) {
         guard let toolbar = view.window?.toolbar else { return }
         if !connected {
             collapseSearch()
         }
+        var removable = Self.trailingItemIDs
+        if !connected {
+            removable.append(Self.titleItemID)
+        }
         var index = 0
         while index < toolbar.items.count {
-            if Self.trailingItemIDs.contains(toolbar.items[index].itemIdentifier) {
+            if removable.contains(toolbar.items[index].itemIdentifier) {
                 toolbar.removeItem(at: index)
             } else {
                 index += 1
             }
         }
         if connected {
+            if !toolbar.items.contains(where: { $0.itemIdentifier == Self.titleItemID }) {
+                // Back after Forward (and its .space), before the
+                // flexible space that pushes the actions trailing.
+                let flexIndex = toolbar.items.firstIndex(where: {
+                    $0.itemIdentifier == .flexibleSpace
+                }) ?? toolbar.items.count
+                toolbar.insertItem(withItemIdentifier: Self.titleItemID, at: flexIndex)
+            }
             // Insert before the trailing .space so Search never ends
             // up flush with the window edge.
             var insertAt = toolbar.items.count
