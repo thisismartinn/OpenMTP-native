@@ -13,6 +13,11 @@ final class DeviceFilePromiseHandler: NSObject, NSFilePromiseProviderDelegate {
     private let devicePath: String
     private let fileName: String
     private let isFolder: Bool
+    /// When set (normal app launches), downloads go through the shared
+    /// TransferCoordinator so drag-out transfers show the progress bar
+    /// and queue behind other transfers. Nil falls back to a direct
+    /// session download (dev self-test).
+    private let transferEnqueuer: ((TransferRequest) -> Void)?
 
     /// Called when the promised write finishes (the pane unregisters
     /// its strong reference so the handler can deallocate).
@@ -25,12 +30,14 @@ final class DeviceFilePromiseHandler: NSObject, NSFilePromiseProviderDelegate {
     }
 
     init(session: MTPDeviceSession, storageID: UInt32, devicePath: String,
-         fileName: String, isFolder: Bool) {
+         fileName: String, isFolder: Bool,
+         transferEnqueuer: ((TransferRequest) -> Void)? = nil) {
         self.session = session
         self.storageID = storageID
         self.devicePath = devicePath
         self.fileName = fileName
         self.isFolder = isFolder
+        self.transferEnqueuer = transferEnqueuer
         super.init()
     }
 
@@ -52,21 +59,36 @@ final class DeviceFilePromiseHandler: NSObject, NSFilePromiseProviderDelegate {
             do {
                 try fm.createDirectory(at: staging, withIntermediateDirectories: true)
                 var succeeded = false
-                let stream = session.download(storageID: storageID, sources: [devicePath],
-                                              destination: staging.path, preprocessFiles: false)
-                for await event in stream {
-                    switch event {
-                    case .completed:
-                        succeeded = true
-                    case let .failed(error):
-                        resultError = error
-                    default:
-                        break
+                if let transferEnqueuer {
+                    // Route through the coordinator: progress bar + queueing.
+                    succeeded = await withCheckedContinuation { continuation in
+                        transferEnqueuer(TransferRequest(
+                            kind: .download, label: fileName, session: session,
+                            storageID: storageID, sources: [devicePath],
+                            destination: staging.path) { success in
+                                continuation.resume(returning: success)
+                            })
                     }
-                    if succeeded || resultError != nil { break }
-                }
-                if resultError == nil && !succeeded {
-                    resultError = MTPError.transport("download stream ended without completing")
+                    if !succeeded {
+                        resultError = MTPError.transport("download did not complete")
+                    }
+                } else {
+                    let stream = session.download(storageID: storageID, sources: [devicePath],
+                                                  destination: staging.path, preprocessFiles: false)
+                    for await event in stream {
+                        switch event {
+                        case .completed:
+                            succeeded = true
+                        case let .failed(error):
+                            resultError = error
+                        default:
+                            break
+                        }
+                        if succeeded || resultError != nil { break }
+                    }
+                    if resultError == nil && !succeeded {
+                        resultError = MTPError.transport("download stream ended without completing")
+                    }
                 }
                 if resultError == nil {
                     let downloaded = staging.appendingPathComponent(fileName)

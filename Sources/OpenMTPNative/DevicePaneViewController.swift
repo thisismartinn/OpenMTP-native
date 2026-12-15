@@ -637,9 +637,11 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         guard connected, let session else { return nil }
         // File promise: Finder/Desktop drops trigger a real download of
         // the item to the promised URL (see DeviceFilePromiseHandler).
+        // Routed through the transfer coordinator for progress + queueing.
         let handler = DeviceFilePromiseHandler(
             session: session, storageID: storageID, devicePath: item.path,
-            fileName: item.name, isFolder: item.isFolder)
+            fileName: item.name, isFolder: item.isFolder,
+            transferEnqueuer: transferEnqueuer)
         activePromiseHandlers.insert(handler)
         handler.onFinish = { [weak self] finished in
             self?.activePromiseHandlers.remove(finished)
@@ -658,7 +660,8 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         didPromiseSelfTest = true
         let handler = DeviceFilePromiseHandler(
             session: session, storageID: storageID, devicePath: item.path,
-            fileName: item.name, isFolder: item.isFolder)
+            fileName: item.name, isFolder: item.isFolder,
+            transferEnqueuer: transferEnqueuer)
         activePromiseHandlers.insert(handler)
         handler.onFinish = { [weak self] finished in
             self?.activePromiseHandlers.remove(finished)
