@@ -52,6 +52,13 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
 
     /// Set by MainViewController: toolbar items are shown only while connected.
     var onConnectionStateChanged: ((Bool) -> Void)?
+    /// Set by MainViewController: updates the toolbar title label.
+    var onWindowTitleChanged: ((String) -> Void)?
+
+    private func setWindowTitle(_ title: String) {
+        view.window?.title = title
+        onWindowTitleChanged?(title)
+    }
     /// Set by MainViewController: Back button visibility follows path changes.
     var onPathChanged: (() -> Void)?
 
@@ -115,7 +122,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         statusLabel.stringValue = useRealDevice
             ? "Waiting for device — plug in your phone in File Transfer mode…"
             : "Mock device (OPENMTP_USE_MOCK_DEVICE=1) — press Connect."
-        view.window?.title = "Android Device"
+        setWindowTitle("Android Device")
         setupEmptyState()
         // Initial first-responder is assigned when the window becomes key
         // (after viewDidAppear): redirect once from search to the table.
@@ -175,7 +182,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
         items = []
         allItems = []
         titleLabel.stringValue = "Android Device"
-        view.window?.title = "Android Device"
+        setWindowTitle("Android Device")
         storagePopup.removeAllItems()
         storagePopup.isHidden = true
         refreshTable(status: "Device disconnected.")
@@ -231,7 +238,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
                     self.titleLabel.stringValue = device.displayName
                     // Window title names the current content, not the app
                     // (toolbars.md › Titles).
-                    self.view.window?.title = device.displayName
+                    self.setWindowTitle(device.displayName)
                     self.storagePopup.removeAllItems()
                     for s in storages { self.storagePopup.addItem(withTitle: s.displayName) }
                     self.storagePopup.isHidden = storages.count < 2
@@ -246,7 +253,7 @@ final class DevicePaneViewController: BrowserPaneViewController, NSSearchFieldDe
                     self.connected = false
                     self.onConnectionStateChanged?(false)
                     self.titleLabel.stringValue = "Android Device"
-                    self.view.window?.title = "Android Device"
+                    self.setWindowTitle("Android Device")
                     self.setBusy(false)
                     let friendly: String
                     if case .kalam(let type, _) = error as? MTPError, type == "ErrorMtpDetectFailed" {

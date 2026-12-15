@@ -15,7 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         window.contentViewController = main
-        window.title = "OpenMTP Native"
+        window.title = "Android Device"
+        // The visible title is a toolbar item (after Back/Forward, like
+        // Finder); hide the titlebar's own title text. window.title is
+        // still maintained for accessibility/proxy purposes.
+        window.titleVisibility = .hidden
         window.minSize = NSSize(width: 560, height: 360)
         // Setting contentViewController can resize the window to the
         // controller's fitting size; explicitly restore the intended frame.

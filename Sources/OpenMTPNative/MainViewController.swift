@@ -17,6 +17,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private let dismissButton = NSButton()
     private var barHeightConstraint: NSLayoutConstraint?
     private var searchToolbarItem: NSToolbarItem?
+    private var deviceTitleLabel: NSTextField?
     private var searchCollapsedView: NSView?
     private var searchExpandedView: NSView?
 
@@ -30,6 +31,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
     private static let deleteItemID = NSToolbarItem.Identifier("delete")
     private static let backItemID = NSToolbarItem.Identifier("back")
     private static let forwardItemID = NSToolbarItem.Identifier("forward")
+    private static let titleItemID = NSToolbarItem.Identifier("deviceTitle")
 
     override func loadView() {
         let root = NSView()
@@ -126,6 +128,9 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         }
         devicePane.onPathChanged = { [weak self] in
             self?.updateNavigationVisibility()
+        }
+        devicePane.onWindowTitleChanged = { [weak self] title in
+            self?.deviceTitleLabel?.stringValue = title
         }
         applyToolbarVisibility(false)
     }
@@ -236,7 +241,7 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
         // Back leads (shown only when there is history to go back to);
         // Upload/Download/Delete/Search trail. Folder/Connect/Refresh
         // live in the File menu / customization palette.
-        [Self.backItemID, Self.forwardItemID, .flexibleSpace, Self.uploadItemID, Self.downloadItemID,
+        [Self.backItemID, Self.forwardItemID, Self.titleItemID, .flexibleSpace, Self.uploadItemID, Self.downloadItemID,
          Self.deleteItemID, Self.searchItemID]
     }
 
@@ -298,6 +303,20 @@ final class MainViewController: NSViewController, NSToolbarDelegate {
                                    symbol: "chevron.left",
                                    toolTip: "Back",
                                    target: devicePane, action: #selector(DevicePaneViewController.handleBack))
+        case Self.titleItemID:
+            // Device name as a toolbar label (window title text itself
+            // is hidden; the trait ordering places this right after
+            // Back/Forward at the leading edge, Finder-style).
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Device"
+            item.paletteLabel = "Device"
+            let label = NSTextField(labelWithString: deviceTitleLabel?.stringValue ?? "Android Device")
+            label.font = .preferredFont(forTextStyle: .headline)
+            label.lineBreakMode = .byTruncatingTail
+            label.translatesAutoresizingMaskIntoConstraints = false
+            deviceTitleLabel = label
+            item.view = label
+            return item
         case Self.forwardItemID:
             return makeToolbarItem(itemIdentifier, label: "Forward",
                                    symbol: "chevron.right",
