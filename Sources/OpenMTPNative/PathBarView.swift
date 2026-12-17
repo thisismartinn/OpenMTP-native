@@ -197,6 +197,7 @@ final class PathBarView: NSView {
         }
 
         let storage = storages[selectedStorageIndex]
+        let components = NavigationHistory.pathComponents(of: path)
         if storages.count > 1 {
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
             popup.isBordered = false
@@ -225,9 +226,9 @@ final class PathBarView: NSView {
             pathStack.addArrangedSubview(popup)
         } else {
             let rootButton = makeCrumbButton(
-                title: storage.displayName,
+                title: "",
                 image: Self.storageIcon(for: storage),
-                weight: .semibold,
+                weight: components.isEmpty ? .semibold : .regular,
                 targetPath: "/",
                 compressionPriority: NSLayoutConstraint.Priority(500),
                 action: #selector(storageTapped))
@@ -236,7 +237,6 @@ final class PathBarView: NSView {
             pathStack.addArrangedSubview(rootButton)
         }
 
-        let components = NavigationHistory.pathComponents(of: path)
         for (index, component) in components.enumerated() {
             crumbPaths.append(component.fullPath)
             pathStack.addArrangedSubview(Self.separatorView())
@@ -262,7 +262,7 @@ final class PathBarView: NSView {
 
     private static func storageIcon(for storage: MTPStorage) -> NSImage? {
         let symbol = storage.storageType == 4 ? "sdcard" : "iphone"
-        return Controls.symbolImage(symbol, pointSize: 11, weight: .regular)
+        return Controls.symbolImage(symbol, pointSize: 12, weight: .regular)
     }
 
     private static func storageMenuIcon(for storage: MTPStorage) -> NSImage? {
@@ -284,17 +284,22 @@ final class PathBarView: NSView {
         button.targetPath = targetPath
         button.isBordered = false
         button.bezelStyle = .inline
-        button.imagePosition = .imageLeading
-        button.imageHugsTitle = true
         button.image = image
         button.imageScaling = .scaleProportionallyDown
         button.contentTintColor = weight == .semibold ? .labelColor : .secondaryLabelColor
-        button.attributedTitle = NSAttributedString(
-            string: title,
-            attributes: [
-                .font: Self.crumbFont(weight: weight),
-                .foregroundColor: weight == .semibold ? NSColor.labelColor : NSColor.secondaryLabelColor,
-            ])
+        if title.isEmpty {
+            button.imagePosition = .imageOnly
+            button.title = ""
+        } else {
+            button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
+            button.attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [
+                    .font: Self.crumbFont(weight: weight),
+                    .foregroundColor: weight == .semibold ? NSColor.labelColor : NSColor.secondaryLabelColor,
+                ])
+        }
         button.cell?.lineBreakMode = .byTruncatingMiddle
         button.cell?.truncatesLastVisibleLine = true
         button.setContentCompressionResistancePriority(compressionPriority, for: .horizontal)
@@ -357,6 +362,9 @@ private final class PathCrumbButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
+        if imagePosition == .imageOnly {
+            return NSSize(width: max(base.width + 8, 22), height: max(base.height, 20))
+        }
         return NSSize(width: base.width + 8, height: max(base.height, 20))
     }
 
@@ -458,7 +466,7 @@ private final class PathCrumbButton: NSButton {
 
         let uploadItem = NSMenuItem(title: "Upload Here…", action: #selector(menuUploadHere), keyEquivalent: "")
         uploadItem.target = self
-        uploadItem.image = Controls.menuImage("square.and.arrow.up")
+        uploadItem.image = Controls.menuImage("plus")
         menu.addItem(uploadItem)
         return menu
     }

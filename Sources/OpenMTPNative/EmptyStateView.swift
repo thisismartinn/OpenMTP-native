@@ -96,7 +96,7 @@ final class EmptyStateView: NSView {
             spinner.startAnimation(nil)
             iconView.isHidden = true
             titleLabel.stringValue = "Connecting to Android device…"
-            messageLabel.stringValue = "Unlock your phone and set USB to File Transfer if prompted."
+            messageLabel.stringValue = "Unlock your phone,\nand set USB to File Transfer if prompted."
             messageLabel.isHidden = false
             connectButton.isHidden = true
 

@@ -16,14 +16,14 @@ final class MainWindowController: NSWindowController,
     let browser = DeviceBrowserViewController()
     private let goMenu: NSMenu
 
-    private lazy var mainToolbar: NSToolbar = {
+    private func makeMainToolbar() -> NSToolbar {
         let toolbar = NSToolbar(identifier: "OpenMTPMainToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = true
         toolbar.autosavesConfiguration = true
         return toolbar
-    }()
+    }
 
     private weak var searchToolbarItem: NSSearchToolbarItem?
 
@@ -130,20 +130,27 @@ final class MainWindowController: NSWindowController,
             window.titlebarAppearsTransparent = false
             window.titleVisibility = .visible
             window.styleMask.remove(.fullSizeContentView)
-            if window.toolbar !== mainToolbar {
-                window.toolbar = mainToolbar
-                window.toolbarStyle = .unified
-            }
             window.minSize = Self.connectedMinSize
 
+            var targetFrame: NSRect?
             if !userResizedWhileDisconnected {
-                let targetFrame = centeredTopAnchoredFrame(
+                let frame = centeredTopAnchoredFrame(
                     size: savedConnectedSize,
                     around: window.frame,
                     screen: window.screen)
+                targetFrame = frame
                 isProgrammaticResize = true
-                window.setFrame(targetFrame, display: true, animate: shouldAnimate)
+                window.setFrame(frame, display: true, animate: shouldAnimate)
                 isProgrammaticResize = false
+            }
+            if window.toolbar == nil {
+                window.toolbar = makeMainToolbar()
+                window.toolbarStyle = .unified
+                if let targetFrame {
+                    isProgrammaticResize = true
+                    window.setFrame(targetFrame, display: true, animate: false)
+                    isProgrammaticResize = false
+                }
             }
             userResizedWhileDisconnected = false
         } else {
@@ -155,6 +162,7 @@ final class MainWindowController: NSWindowController,
             }
             clearSearchInteraction()
             window.toolbar = nil
+            searchToolbarItem = nil
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.styleMask.insert(.fullSizeContentView)
@@ -304,7 +312,7 @@ final class MainWindowController: NSWindowController,
             return makeToolbarButtonItem(
                 itemIdentifier,
                 label: "Upload",
-                symbol: "square.and.arrow.up",
+                symbol: "plus",
                 toolTip: "Upload files from this Mac… (⌘U)",
                 action: #selector(toolbarUpload(_:)))
 
@@ -369,7 +377,7 @@ final class MainWindowController: NSWindowController,
             item.label = "Search"
             item.paletteLabel = "Search"
             item.toolTip = "Search in current folder (⌘F)"
-            item.preferredWidthForSearchField = 220
+            item.preferredWidthForSearchField = 200
             item.resignsFirstResponderWithCancel = true
             item.searchField.placeholderString = "Search"
             item.searchField.setAccessibilityLabel("Search in current folder")
@@ -449,6 +457,14 @@ final class MainWindowController: NSWindowController,
         guard let field = obj.object as? NSSearchField,
               field === searchToolbarItem?.searchField else { return }
         browser.setSearchQuery(field.stringValue)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSSearchField,
+              field === searchToolbarItem?.searchField else { return }
+        if field.stringValue.isEmpty {
+            searchToolbarItem?.endSearchInteraction()
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

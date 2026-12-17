@@ -160,14 +160,13 @@ final class DeviceBrowserViewController: NSViewController,
     var displayTitle: String {
         guard isConnected else { return "OpenMTP Native" }
         if history.currentPath == "/" {
-            return currentStorage?.displayName ?? deviceName
+            return deviceName
         }
         return (history.currentPath as NSString).lastPathComponent
     }
 
     var displaySubtitle: String {
-        guard isConnected else { return "" }
-        return deviceName
+        ""
     }
 
     private var useMockDevice: Bool {
@@ -382,7 +381,7 @@ final class DeviceBrowserViewController: NSViewController,
                         notice: DisconnectNotice(
                             symbol: "iphone.slash",
                             title: "Device disconnected",
-                            message: "Plug in your Android phone, unlock it, and set USB to File Transfer.",
+                            message: "Plug in your Android phone, unlock it,\nand set USB to File Transfer.",
                             isError: false))
                 }
             }
@@ -561,7 +560,7 @@ final class DeviceBrowserViewController: NSViewController,
                 return DisconnectNotice(
                     symbol: "iphone.slash",
                     title: "No device connected",
-                    message: "Plug in your Android phone, unlock it, and set USB to File Transfer.",
+                    message: "Plug in your Android phone, unlock it,\nand set USB to File Transfer.",
                     isError: false)
             case "ErrorDeviceLocked":
                 return DisconnectNotice(
@@ -1503,7 +1502,7 @@ final class DeviceBrowserViewController: NSViewController,
     }
 
     private func populateBackgroundContextMenu(_ menu: NSMenu) {
-        menu.addItem(makeMenuItem("Upload…", action: #selector(contextUpload), symbol: "square.and.arrow.up"))
+        menu.addItem(makeMenuItem("Upload…", action: #selector(contextUpload), symbol: "plus"))
         menu.addItem(makeMenuItem("New Folder", action: #selector(contextNewFolder), symbol: "folder.badge.plus"))
         menu.addItem(makeMenuItem("Paste", action: #selector(contextPaste), enabled: !pasteboardLocalFileURLs().isEmpty))
         menu.addItem(.separator())
