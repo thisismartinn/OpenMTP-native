@@ -5,6 +5,7 @@ import MTPDomain
 /// permanent Delete confirmation, and device error alerts.
 @MainActor
 enum SheetPrompts {
+    @MainActor
     private final class FolderNameFieldDelegate: NSObject, NSTextFieldDelegate {
         let existingNames: [String]
         let errorLabel: NSTextField

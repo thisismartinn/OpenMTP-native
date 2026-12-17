@@ -498,7 +498,7 @@ final class MainWindowController: NSWindowController,
     @objc func copy(_ sender: Any?) { browser.copySelectedNames() }
     @objc func copyPath(_ sender: Any?) { browser.copySelectedPaths() }
     @objc func paste(_ sender: Any?) { browser.pasteFromClipboard() }
-    @objc func selectAll(_ sender: Any?) {
+    @objc override func selectAll(_ sender: Any?) {
         window?.makeFirstResponder(browser.tableView)
         browser.tableView.selectAll(sender)
     }
