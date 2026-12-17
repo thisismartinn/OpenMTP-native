@@ -17,15 +17,35 @@ concurrency:
 
 jobs:
   build:
-    # Pin the stable macos-26 pool instead of macos-latest: latest now
-    # resolves to the newest, capacity-constrained runner image and
-    # jobs expire in queue ("job was not acquired by Runner") after
-    # 15 minutes without executing a step. macos-26 is also the
-    # platform our seg5 (Tahoe) Kalam dylib targets.
-    runs-on: macos-26
+    # Pin macos-15 (arm64) + the preinstalled Xcode 26 SDK: macos-latest
+    # aliases macos-26-arm64, which regularly starves in queue ("job was
+    # not acquired by Runner" after 15 minutes). macos-15 still ships Go
+    # 1.27 and Xcode 26.x SDKs so our seg5 (Tahoe) Kalam dylib builds
+    # identically without waiting on the default macos-26 pool.
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select Xcode 26 SDK (if installed)
+        run: |
+          XCODE_APP="$(python3 -c '
+          import glob, os, re
+          apps = sorted(
+              {os.path.realpath(p) for p in glob.glob("/Applications/Xcode_26*.app")},
+              key=lambda p: [int(x) for x in re.findall(r"\d+", os.path.basename(p))]
+          )
+          print(apps[-1] if apps else "")
+          ')"
+          if [ -n "$XCODE_APP" ]; then
+            DEV_DIR="$XCODE_APP/Contents/Developer"
+            echo "Selecting $DEV_DIR"
+            sudo xcode-select -s "$DEV_DIR"
+            echo "DEVELOPER_DIR=$DEV_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          swift --version
 
       - name: Install Go 1.27 (required for macOS 26/27-loadable kalam-seg5.dylib)
         uses: actions/setup-go@v5
