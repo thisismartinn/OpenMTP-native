@@ -1,10 +1,10 @@
 import AppKit
 import MTPDomain
 
-/// Finder-style path bar at the bottom of the browser:
+/// Finder-style combined bottom path and status bar:
 /// - Top hairline separator + underPageBackgroundColor
-/// - Storage picker (popup menu with icon on multi-storage devices, or clickable root button)
-/// - Clickable breadcrumb folders with hover highlights, context menus, and Finder file-drop support
+/// - Leading storage picker + breadcrumb folders with hover highlights, context menus, and Finder file-drop support
+/// - Trailing item/selection count, free space, transient feedback, and busy spinner
 @MainActor
 final class PathBarView: NSView {
     enum CrumbAction {
@@ -18,8 +18,18 @@ final class PathBarView: NSView {
     var onDropFiles: (([URL], String) -> Void)?
     var onCrumbAction: ((CrumbAction, String) -> Void)?
 
-    private let stack = NSStackView()
+    private let pathStack = NSStackView()
+    private let trailingStack = NSStackView()
+    private let busyIndicator = NSProgressIndicator()
+    private let statusLabel = NSTextField(labelWithString: "")
+    private var pathToTrailingConstraint: NSLayoutConstraint!
+
     private var crumbPaths: [String] = []
+    private var showsPath = true
+    private var showsStatus = true
+    private var isBusy = false
+    private var defaultStatusText = ""
+    private var statusMessageToken = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -32,21 +42,67 @@ final class PathBarView: NSView {
         separator.translatesAutoresizingMaskIntoConstraints = false
         addSubview(separator)
 
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 2
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        pathStack.orientation = .horizontal
+        pathStack.alignment = .centerY
+        pathStack.spacing = 2
+        pathStack.translatesAutoresizingMaskIntoConstraints = false
+        pathStack.setHuggingPriority(.defaultLow, for: .horizontal)
+        pathStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        pathStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        pathStack.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(pathStack)
+
+        busyIndicator.style = .spinning
+        busyIndicator.controlSize = .small
+        busyIndicator.isDisplayedWhenStopped = false
+        busyIndicator.isHidden = true
+        busyIndicator.setAccessibilityLabel("Loading")
+        busyIndicator.translatesAutoresizingMaskIntoConstraints = false
+
+        statusLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.alignment = .right
+        statusLabel.lineBreakMode = .byTruncatingMiddle
+        statusLabel.usesSingleLineMode = true
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.setContentHuggingPriority(.required, for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+        trailingStack.orientation = .horizontal
+        trailingStack.alignment = .centerY
+        trailingStack.spacing = 6
+        trailingStack.detachesHiddenViews = true
+        trailingStack.translatesAutoresizingMaskIntoConstraints = false
+        trailingStack.setHuggingPriority(.required, for: .horizontal)
+        trailingStack.setContentHuggingPriority(.required, for: .horizontal)
+        trailingStack.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        trailingStack.addArrangedSubview(busyIndicator)
+        trailingStack.addArrangedSubview(statusLabel)
+        addSubview(trailingStack)
+
+        pathToTrailingConstraint = pathStack.trailingAnchor.constraint(
+            lessThanOrEqualTo: trailingStack.leadingAnchor, constant: -12)
 
         NSLayoutConstraint.activate([
             separator.topAnchor.constraint(equalTo: topAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
 
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 0.5),
+            pathStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            pathStack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 0.5),
+            pathStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+
+            trailingStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            trailingStack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 0.5),
+            trailingStack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+
+            busyIndicator.widthAnchor.constraint(equalToConstant: 14),
+            busyIndicator.heightAnchor.constraint(equalToConstant: 14),
+
+            pathToTrailingConstraint,
         ])
+
+        syncTrailingVisibility()
     }
 
     required init?(coder: NSCoder) {
@@ -69,14 +125,68 @@ final class PathBarView: NSView {
         }
     }
 
+    func setSectionVisibility(showPath: Bool, showStatus: Bool) {
+        showsPath = showPath
+        showsStatus = showStatus
+        syncTrailingVisibility()
+    }
+
+    private func syncTrailingVisibility() {
+        pathStack.isHidden = !showsPath
+        statusLabel.isHidden = !showsStatus
+        busyIndicator.isHidden = !isBusy
+        let trailingVisible = showsStatus || isBusy
+        trailingStack.isHidden = !trailingVisible
+        pathToTrailingConstraint.isActive = showsPath && trailingVisible
+    }
+
+    func setPathToolTip(_ tip: String?) {
+        pathStack.toolTip = tip
+    }
+
+    func setDefaultStatusText(_ text: String) {
+        statusMessageToken += 1
+        defaultStatusText = text
+        statusLabel.stringValue = text
+        statusLabel.toolTip = text.isEmpty ? nil : text
+        statusLabel.textColor = .secondaryLabelColor
+    }
+
+    func showStatusMessage(_ text: String, isError: Bool = false) {
+        statusMessageToken += 1
+        let token = statusMessageToken
+        statusLabel.stringValue = text
+        statusLabel.toolTip = text
+        statusLabel.textColor = isError ? .systemRed : .secondaryLabelColor
+        guard !isError else { return }
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard let self, self.statusMessageToken == token else { return }
+            self.statusLabel.stringValue = self.defaultStatusText
+            self.statusLabel.toolTip = self.defaultStatusText.isEmpty ? nil : self.defaultStatusText
+            self.statusLabel.textColor = .secondaryLabelColor
+        }
+    }
+
+    func setBusy(_ busy: Bool) {
+        isBusy = busy
+        if busy {
+            busyIndicator.startAnimation(nil)
+        } else {
+            busyIndicator.stopAnimation(nil)
+        }
+        syncTrailingVisibility()
+    }
+
     func update(
         path: String,
         storages: [MTPStorage],
         selectedStorageIndex: Int,
         connected: Bool
     ) {
-        stack.arrangedSubviews.forEach {
-            stack.removeArrangedSubview($0)
+        pathStack.arrangedSubviews.forEach {
+            pathStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
         crumbPaths = []
@@ -91,7 +201,7 @@ final class PathBarView: NSView {
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
             popup.isBordered = false
             popup.font = Self.crumbFont(weight: .semibold)
-            popup.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            popup.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(500), for: .horizontal)
             popup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
             popup.toolTip = "Switch storage"
             popup.setAccessibilityLabel("Storage: \(storage.displayName)")
@@ -112,24 +222,24 @@ final class PathBarView: NSView {
             }
             popup.menu = menu
             popup.selectItem(at: selectedStorageIndex)
-            stack.addArrangedSubview(popup)
+            pathStack.addArrangedSubview(popup)
         } else {
             let rootButton = makeCrumbButton(
                 title: storage.displayName,
                 image: Self.storageIcon(for: storage),
                 weight: .semibold,
                 targetPath: "/",
-                compressionPriority: .defaultHigh,
+                compressionPriority: NSLayoutConstraint.Priority(500),
                 action: #selector(storageTapped))
             rootButton.toolTip = storage.displayName
             rootButton.setAccessibilityLabel("Storage: \(storage.displayName)")
-            stack.addArrangedSubview(rootButton)
+            pathStack.addArrangedSubview(rootButton)
         }
 
         let components = NavigationHistory.pathComponents(of: path)
         for (index, component) in components.enumerated() {
             crumbPaths.append(component.fullPath)
-            stack.addArrangedSubview(Self.separatorView())
+            pathStack.addArrangedSubview(Self.separatorView())
 
             let isCurrent = index == components.count - 1
             let button = makeCrumbButton(
@@ -137,12 +247,12 @@ final class PathBarView: NSView {
                 image: FileIconProvider.shared.folderIcon(size: 14),
                 weight: isCurrent ? .semibold : .regular,
                 targetPath: component.fullPath,
-                compressionPriority: isCurrent ? .defaultHigh : .defaultLow,
+                compressionPriority: isCurrent ? NSLayoutConstraint.Priority(600) : .defaultLow,
                 action: #selector(folderTapped(_:)))
             button.tag = index
             button.toolTip = component.fullPath
             button.setAccessibilityLabel(component.name)
-            stack.addArrangedSubview(button)
+            pathStack.addArrangedSubview(button)
         }
     }
 

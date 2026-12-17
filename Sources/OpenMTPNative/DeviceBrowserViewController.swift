@@ -43,7 +43,6 @@ final class DeviceBrowserViewController: NSViewController,
     private let scrollView = NSScrollView()
     private let emptyStateView = EmptyStateView()
     private let pathBar = PathBarView()
-    private let statusBar = StatusBarView()
     private let transferBar = TransferBarView()
     private let contextMenu = NSMenu()
 
@@ -78,7 +77,6 @@ final class DeviceBrowserViewController: NSViewController,
     private var connectInFlight = false
 
     private var pathBarHeightConstraint: NSLayoutConstraint?
-    private var statusBarHeightConstraint: NSLayoutConstraint?
 
     // MARK: User preferences
 
@@ -214,7 +212,7 @@ final class DeviceBrowserViewController: NSViewController,
                 self.navigate(to: targetPath)
             case .copyPath:
                 self.copyStringToPasteboard(targetPath)
-                self.statusBar.showMessage("Copied path “\(targetPath)”")
+                self.pathBar.showStatusMessage("Copied path “\(targetPath)”")
             case .uploadHere:
                 self.presentUploadPanel(into: targetPath)
             }
@@ -229,14 +227,11 @@ final class DeviceBrowserViewController: NSViewController,
         let bottomContainer = NSView()
         bottomContainer.translatesAutoresizingMaskIntoConstraints = false
         bottomContainer.addSubview(pathBar)
-        bottomContainer.addSubview(statusBar)
         bottomContainer.addSubview(transferBar)
         root.addSubview(bottomContainer)
 
         let pathHeight = pathBar.heightAnchor.constraint(equalToConstant: 26)
-        let statusHeight = statusBar.heightAnchor.constraint(equalToConstant: 22)
         pathBarHeightConstraint = pathHeight
-        statusBarHeightConstraint = statusHeight
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: root.topAnchor),
@@ -244,10 +239,10 @@ final class DeviceBrowserViewController: NSViewController,
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomContainer.topAnchor),
 
-            emptyStateView.topAnchor.constraint(equalTo: scrollView.topAnchor),
-            emptyStateView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
-            emptyStateView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
-            emptyStateView.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
+            emptyStateView.topAnchor.constraint(equalTo: root.topAnchor),
+            emptyStateView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            emptyStateView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            emptyStateView.bottomAnchor.constraint(equalTo: bottomContainer.topAnchor),
 
             bottomContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             bottomContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -258,12 +253,7 @@ final class DeviceBrowserViewController: NSViewController,
             pathBar.trailingAnchor.constraint(equalTo: bottomContainer.trailingAnchor),
             pathHeight,
 
-            statusBar.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
-            statusBar.leadingAnchor.constraint(equalTo: bottomContainer.leadingAnchor),
-            statusBar.trailingAnchor.constraint(equalTo: bottomContainer.trailingAnchor),
-            statusHeight,
-
-            transferBar.topAnchor.constraint(equalTo: statusBar.bottomAnchor),
+            transferBar.topAnchor.constraint(equalTo: pathBar.bottomAnchor),
             transferBar.leadingAnchor.constraint(equalTo: bottomContainer.leadingAnchor),
             transferBar.trailingAnchor.constraint(equalTo: bottomContainer.trailingAnchor),
             transferBar.bottomAnchor.constraint(equalTo: bottomContainer.bottomAnchor),
@@ -542,7 +532,7 @@ final class DeviceBrowserViewController: NSViewController,
         items = []
 
         tableView.reloadData()
-        statusBar.setBusy(false)
+        pathBar.setBusy(false)
         applyChromeVisibility()
         emptyStateView.apply(.disconnected(
             symbol: notice.symbol,
@@ -724,7 +714,7 @@ final class DeviceBrowserViewController: NSViewController,
         navigationTask?.cancel()
         navigationGeneration += 1
         let gen = navigationGeneration
-        statusBar.setBusy(true)
+        pathBar.setBusy(true)
 
         let savedSelection = Set(selectedItems.map(\.path))
         let savedScrollOrigin = scrollView.contentView.bounds.origin
@@ -797,7 +787,7 @@ final class DeviceBrowserViewController: NSViewController,
                     self.scrollToTop()
                 }
 
-                self.statusBar.setBusy(false)
+                self.pathBar.setBusy(false)
                 self.updateBottomBars()
                 self.updateEmptyState()
                 if shouldClearSearch {
@@ -808,12 +798,12 @@ final class DeviceBrowserViewController: NSViewController,
                 return
             } catch {
                 guard gen == self.navigationGeneration else { return }
-                self.statusBar.setBusy(false)
+                self.pathBar.setBusy(false)
                 if let mtpError = error as? MTPError, mtpError.isDisconnectError {
                     self.markDisconnected(notice: Self.notice(for: mtpError))
                 } else {
                     let message = (error as? MTPError)?.friendlyDescription ?? error.localizedDescription
-                    self.statusBar.showMessage(message, isError: true)
+                    self.pathBar.showStatusMessage(message, isError: true)
                 }
             }
         }
@@ -920,12 +910,13 @@ final class DeviceBrowserViewController: NSViewController,
     }
 
     private func applyChromeVisibility() {
+        scrollView.isHidden = !isConnected
         let showPath = isConnected && showsPathBar
         let showStatus = isConnected && showsStatusBar
-        pathBar.isHidden = !showPath
-        statusBar.isHidden = !showStatus
-        pathBarHeightConstraint?.constant = showPath ? 26 : 0
-        statusBarHeightConstraint?.constant = showStatus ? 22 : 0
+        let showBottomBar = showPath || showStatus
+        pathBar.setSectionVisibility(showPath: showPath, showStatus: showStatus)
+        pathBar.isHidden = !showBottomBar
+        pathBarHeightConstraint?.constant = showBottomBar ? 26 : 0
     }
 
     private func updateBottomBars() {
@@ -934,11 +925,12 @@ final class DeviceBrowserViewController: NSViewController,
             storages: storages,
             selectedStorageIndex: selectedStorageIndex,
             connected: isConnected)
-        pathBar.toolTip = isConnected ? "\(deviceName):\(history.currentPath)" : nil
-        statusBar.setDefaultText(defaultStatusText())
+        pathBar.setPathToolTip(isConnected ? "\(deviceName):\(history.currentPath)" : nil)
+        pathBar.setDefaultStatusText(defaultStatusText())
     }
 
     private func updateEmptyState() {
+        tableView.usesAlternatingRowBackgroundColors = isConnected && !items.isEmpty
         guard isConnected else {
             if case .connecting = connectionState {
                 emptyStateView.apply(.connecting)
@@ -1015,7 +1007,7 @@ final class DeviceBrowserViewController: NSViewController,
 
     private func presentUploadPanel(into deviceDirectory: String) {
         guard isConnected, let window = view.window else {
-            statusBar.showMessage("Device not connected.", isError: true)
+            pathBar.showStatusMessage("Device not connected.", isError: true)
             return
         }
         let panel = NSOpenPanel()
@@ -1055,7 +1047,7 @@ final class DeviceBrowserViewController: NSViewController,
                 }
             }
         })
-        statusBar.showMessage("Queued upload of \(label)…")
+        pathBar.showStatusMessage("Queued upload of \(label)…")
     }
 
     func handleDownload() {
@@ -1074,7 +1066,7 @@ final class DeviceBrowserViewController: NSViewController,
             storageID: storageID,
             sources: paths,
             destination: destination))
-        statusBar.showMessage("Downloading \(label) to \(downloadDirectory.lastPathComponent)…")
+        pathBar.showStatusMessage("Downloading \(label) to \(downloadDirectory.lastPathComponent)…")
     }
 
     func handleChooseDownloadFolder() {
@@ -1090,7 +1082,7 @@ final class DeviceBrowserViewController: NSViewController,
             guard let self, response == .OK, let url = panel.url else { return }
             self.downloadDirectory = url
             UserDefaults.standard.set(url.path, forKey: DefaultsKey.downloadFolder)
-            self.statusBar.showMessage("Download folder: \(url.path)")
+            self.pathBar.showStatusMessage("Download folder: \(url.path)")
         }
     }
 
@@ -1217,17 +1209,17 @@ final class DeviceBrowserViewController: NSViewController,
         _ operation: @escaping (MTPDeviceSession) async throws -> Void
     ) {
         guard isConnected, let session else {
-            statusBar.showMessage("Device not connected.", isError: true)
+            pathBar.showStatusMessage("Device not connected.", isError: true)
             return
         }
-        statusBar.setBusy(true)
+        pathBar.setBusy(true)
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 try await operation(session)
                 self.reload(selectingPath: selectAfterReload)
             } catch {
-                self.statusBar.setBusy(false)
+                self.pathBar.setBusy(false)
                 if let mtpError = error as? MTPError, mtpError.isDisconnectError {
                     self.markDisconnected(notice: Self.notice(for: mtpError))
                 } else {
@@ -1246,7 +1238,7 @@ final class DeviceBrowserViewController: NSViewController,
         let text = targets.map(\.name).joined(separator: "\n")
         copyStringToPasteboard(text)
         let noun = targets.count == 1 ? "“\(targets[0].name)”" : "\(targets.count) item names"
-        statusBar.showMessage("Copied \(noun)")
+        pathBar.showStatusMessage("Copied \(noun)")
     }
 
     func copySelectedPaths() {
@@ -1255,7 +1247,7 @@ final class DeviceBrowserViewController: NSViewController,
         let text = targets.map(\.path).joined(separator: "\n")
         copyStringToPasteboard(text)
         let noun = targets.count == 1 ? "path" : "\(targets.count) paths"
-        statusBar.showMessage("Copied \(noun)")
+        pathBar.showStatusMessage("Copied \(noun)")
     }
 
     private func copyStringToPasteboard(_ string: String) {
@@ -1273,12 +1265,12 @@ final class DeviceBrowserViewController: NSViewController,
 
     func pasteFromClipboard() {
         guard isConnected else {
-            statusBar.showMessage("Device not connected.", isError: true)
+            pathBar.showStatusMessage("Device not connected.", isError: true)
             return
         }
         let urls = pasteboardLocalFileURLs()
         guard !urls.isEmpty else {
-            statusBar.showMessage("Copy files in Finder first, then press ⌘V to upload.")
+            pathBar.showStatusMessage("Copy files in Finder first, then press ⌘V to upload.")
             return
         }
         uploadURLs(urls, into: history.currentPath)
