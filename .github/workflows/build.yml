@@ -17,15 +17,37 @@ concurrency:
 
 jobs:
   build:
-    # Pin the stable macos-26 pool instead of macos-latest: latest now
-    # resolves to the newest, capacity-constrained runner image and
-    # jobs expire in queue ("job was not acquired by Runner") after
-    # 15 minutes without executing a step. macos-26 is also the
-    # platform our seg5 (Tahoe) Kalam dylib targets.
-    runs-on: macos-26
+    # Pin macos-15 (arm64) + the preinstalled Xcode 26 SDK: macos-latest
+    # aliases macos-26-arm64, which regularly starves in queue ("job was
+    # not acquired by Runner" after 15 minutes). macos-15 still ships Go
+    # 1.27 and Xcode 26.x SDKs so our seg5 (Tahoe) Kalam dylib builds
+    # identically without waiting on the default macos-26 pool.
+    runs-on: macos-15
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select Xcode 26 SDK (if installed)
+        run: |
+          XCODE_APP="$(python3 -c '
+          import glob, os, re
+          apps = sorted(
+              {os.path.realpath(p) for p in glob.glob("/Applications/Xcode_26*.app")},
+              key=lambda p: [int(x) for x in re.findall(r"\d+", os.path.basename(p))]
+          )
+          print(apps[-1] if apps else "")
+          ')"
+          if [ -n "$XCODE_APP" ]; then
+            DEV_DIR="$XCODE_APP/Contents/Developer"
+            echo "Selecting $DEV_DIR"
+            sudo xcode-select -s "$DEV_DIR"
+            echo "DEVELOPER_DIR=$DEV_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          swift --version
 
       - name: Install Go 1.27 (required for macOS 26/27-loadable kalam-seg5.dylib)
         uses: actions/setup-go@v5
@@ -42,14 +64,37 @@ jobs:
         run: swift test
 
       - name: Package app (ad-hoc signed)
-        run: SKIP_DMG=1 ./Scripts/package-app.sh
+        run: ./Scripts/package-app.sh
 
       - name: Smoke-test packaged dylib loads
         run: |
           otool -L build/OpenMTPNative.app/Contents/Frameworks/kalam-seg5.dylib
           codesign --verify --deep --strict build/OpenMTPNative.app && echo "SIGNATURE_OK"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: OpenMTPNative-app
-          path: build/OpenMTPNative.app
+      - name: Publish draft release
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          DMG="$(ls build/OpenMTPNative-*.dmg | head -n 1)"
+          [ -f "$DMG" ] || { echo "error: DMG not found in build/"; exit 1; }
+          SHA256="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+          SHORT_SHA="${TARGET_SHA:0:7}"
+
+          # Replace any previous automated draft release without creating a git tag.
+          for old_id in $(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft == true and .tag_name == "draft") | .id'); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${old_id}"
+          done
+
+          printf 'Automated ad-hoc signed build from `%s` (`%s`).\n\n- Workflow run: https://github.com/%s/actions/runs/%s\n- SHA-256 (`%s`): `%s`\n\n> **First launch:** ad-hoc signed — right-click **OpenMTP Native.app** → **Open** → **Open** if Gatekeeper prompts.\n' \
+            "$REF_NAME" "$SHORT_SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$(basename "$DMG")" "$SHA256" \
+            > build/release-notes.md
+
+          gh release create draft "$DMG" \
+            --draft \
+            --target "$TARGET_SHA" \
+            --title "OpenMTP Native (Draft — ${REF_NAME} @ ${SHORT_SHA})" \
+            --notes-file build/release-notes.md

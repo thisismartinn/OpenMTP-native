@@ -118,7 +118,18 @@ if [ "${SKIP_DMG:-0}" != "1" ]; then
   DMG="$ROOT/build/$EXEC_NAME-$VERSION.dmg"
   rm -f "$DMG"
   echo "creating $DMG ..."
-  hdiutil create -volname "$APP_NAME" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG" >/dev/null
+  for attempt in 1 2 3; do
+    if hdiutil create -volname "$APP_NAME" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG" >/dev/null; then
+      break
+    fi
+    if [ "$attempt" -eq 3 ]; then
+      echo "error: hdiutil create failed after 3 attempts" >&2
+      exit 1
+    fi
+    echo "hdiutil create failed (attempt $attempt), retrying..." >&2
+    rm -f "$DMG"
+    sleep 2
+  done
   rm -rf "$DMG_STAGING"
   ls -lh "$DMG"
 fi

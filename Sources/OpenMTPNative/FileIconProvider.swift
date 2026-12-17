@@ -1,24 +1,29 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// Finder-style document icons for device entries. Launch Services knows
-/// the colorful folder, photo, PDF, archive and audio artwork for a UTI;
-/// the results are cached because table reloads ask for the same handful
-/// of types over and over.
-final class FileIconProvider {
+/// Cached Launch Services icons and localized kind descriptions for device entries.
+final class FileIconProvider: @unchecked Sendable {
     static let shared = FileIconProvider()
 
-    private let cache = NSCache<NSString, NSImage>()
+    private let iconCache = NSCache<NSString, NSImage>()
+    private let kindLock = NSLock()
+    private var kindCache: [String: String] = [:]
 
     private init() {
-        cache.countLimit = 256
+        iconCache.countLimit = 256
     }
 
+    @MainActor
     func icon(for item: PaneItem, size: CGFloat = 16) -> NSImage {
-        if item.isFolder {
+        icon(forName: item.name, isFolder: item.isFolder, size: size)
+    }
+
+    @MainActor
+    func icon(forName name: String, isFolder: Bool, size: CGFloat = 16) -> NSImage {
+        if isFolder {
             return folderIcon(size: size)
         }
-        let ext = (item.name as NSString).pathExtension
+        let ext = (name as NSString).pathExtension.lowercased()
         guard !ext.isEmpty else {
             return cachedIcon(key: "public.data-\(Int(size))", type: .data, size: size)
         }
@@ -26,18 +31,32 @@ final class FileIconProvider {
         return cachedIcon(key: "\(type.identifier)-\(Int(size))", type: type, size: size)
     }
 
+    @MainActor
     func folderIcon(size: CGFloat = 16) -> NSImage {
         cachedIcon(key: "public.folder-\(Int(size))", type: .folder, size: size)
     }
 
+    func kindText(forName name: String, isFolder: Bool) -> String {
+        if isFolder { return "Folder" }
+        let ext = (name as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty else { return "Document" }
+        if let cached = kindLock.withLock({ kindCache[ext] }) {
+            return cached
+        }
+        let description = UTType(filenameExtension: ext)?.localizedDescription ?? "Document"
+        kindLock.withLock { kindCache[ext] = description }
+        return description
+    }
+
+    @MainActor
     private func cachedIcon(key: String, type: UTType, size: CGFloat) -> NSImage {
         let cacheKey = key as NSString
-        if let cached = cache.object(forKey: cacheKey) {
+        if let cached = iconCache.object(forKey: cacheKey) {
             return cached
         }
         let icon = NSWorkspace.shared.icon(for: type)
         icon.size = NSSize(width: size, height: size)
-        cache.setObject(icon, forKey: cacheKey)
+        iconCache.setObject(icon, forKey: cacheKey)
         return icon
     }
 }

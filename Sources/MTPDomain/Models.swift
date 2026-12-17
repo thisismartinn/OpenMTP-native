@@ -92,13 +92,14 @@ public struct MTPEntry: Sendable, Equatable, Identifiable {
         self.parentID = parentID
     }
 
+    private static let fractionalISO8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let standardISO8601 = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+
     public var modifiedDate: Date? {
-        // Kalam emits fractional seconds ("2026-09-26T19:13:12.000Z"), which
-        // the default ISO8601 formatter options reject.
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: dateAdded) { return date }
-        return ISO8601DateFormatter().date(from: dateAdded)
+        // Kalam emits fractional seconds ("2026-09-26T19:13:12.000Z").
+        // FormatStyle is a Sendable value type and avoids per-entry formatter allocs.
+        if let date = try? Self.fractionalISO8601.parse(dateAdded) { return date }
+        return try? Self.standardISO8601.parse(dateAdded)
     }
 }
 
