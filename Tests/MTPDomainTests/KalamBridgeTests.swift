@@ -180,4 +180,29 @@ final class KalamBridgeTests: XCTestCase {
         let dcim = try await mock.walk(storageID: 65537, path: "/DCIM", skipHidden: true)
         XCTAssertTrue(dcim.contains { $0.name == "photo.jpg" })
     }
+
+    func testFolderRenameUpdatesDescendantParentPaths() async throws {
+        let mock = MockMTPDeviceSession()
+        try await mock.rename(storageID: 65537, path: "/DCIM", newName: "CameraRoll")
+
+        let children = try await mock.walk(storageID: 65537, path: "/CameraRoll", skipHidden: true)
+        XCTAssertEqual(children.map(\.name), ["100ANDRO"])
+        XCTAssertEqual(children.first?.path, "/CameraRoll/100ANDRO")
+        XCTAssertEqual(children.first?.parentPath, "/CameraRoll")
+
+        let photos = try await mock.walk(storageID: 65537, path: "/CameraRoll/100ANDRO", skipHidden: true)
+        XCTAssertEqual(photos.map(\.name), ["IMG_0001.jpg", "IMG_0002.jpg"])
+    }
+
+    func testMTPErrorFriendlyDescriptionsAndDisconnectDetection() {
+        XCTAssertTrue(MTPError.notConnected.isDisconnectError)
+        XCTAssertTrue(MTPError.kalam(type: "ErrorDeviceChanged", message: "").isDisconnectError)
+        XCTAssertTrue(MTPError.kalam(type: "ErrorGeneral", message: "LIBUSB_ERROR_NO_DEVICE").isDisconnectError)
+        XCTAssertFalse(MTPError.kalam(type: "ErrorFileNotFound", message: "/nope").isDisconnectError)
+
+        XCTAssertTrue(
+            MTPError.kalam(type: "ErrorDeviceLocked", message: "").friendlyDescription.contains("locked"))
+        XCTAssertTrue(
+            MTPError.kalam(type: "ErrorMtpLockExists", message: "").friendlyDescription.contains("Another app"))
+    }
 }

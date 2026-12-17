@@ -1,45 +1,32 @@
 import AppKit
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var window: NSWindow?
-    private var mainViewController: MainViewController?
+    private var mainWindowController: MainWindowController?
+    private let goMenu = NSMenu(title: "Go")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
 
-        let main = MainViewController()
-        mainViewController = main
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 520),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered, defer: false)
-        window.contentViewController = main
-        // The native title area cannot sit after Back/Forward, so the
-        // visible title is a toolbar item; the window title stays for
-        // VoiceOver, the Window menu and window restoration.
-        window.title = "OpenMTP Native"
-        window.titleVisibility = .hidden
-        window.minSize = NSSize(width: 560, height: 360)
-        // Setting contentViewController can resize the window to the
-        // controller's fitting size; explicitly restore the intended frame.
-        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 520), display: true)
-        window.center()
-        self.window = window
-
-        let toolbar = NSToolbar(identifier: "OpenMTPToolbar")
-        toolbar.delegate = main
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = true
-        window.toolbar = toolbar
-        window.toolbarStyle = .unified
-
-        window.makeKeyAndOrderFront(nil)
+        let controller = MainWindowController(goMenu: goMenu)
+        mainWindowController = controller
+        controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            mainWindowController?.showWindow(nil)
+        }
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        mainWindowController?.browser.shutdown(waitForDispose: true)
     }
 
     // MARK: Main menu
@@ -90,38 +77,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func fileMenuItem() -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: "File")
+
         menu.addItem(withTitle: "Connect Device",
-                     action: #selector(MainViewController.menuConnectDevice(_:)),
-                     keyEquivalent: "")
-        menu.addItem(withTitle: "Upload…",
-                     action: #selector(MainViewController.menuUpload(_:)),
-                     keyEquivalent: "u")
-        menu.addItem(withTitle: "Download",
-                     action: #selector(MainViewController.menuDownload(_:)),
-                     keyEquivalent: "")
-        menu.addItem(withTitle: "Choose Download Folder…",
-                     action: #selector(MainViewController.menuChooseDownloadFolder(_:)),
+                     action: #selector(MainWindowController.menuConnectDevice(_:)),
                      keyEquivalent: "")
         menu.addItem(.separator())
 
+        menu.addItem(withTitle: "Open",
+                     action: #selector(MainWindowController.menuOpenSelection(_:)),
+                     keyEquivalent: "o")
+        menu.addItem(withTitle: "Get Info",
+                     action: #selector(MainWindowController.menuGetInfo(_:)),
+                     keyEquivalent: "i")
+        menu.addItem(.separator())
+
         let newFolder = menu.addItem(withTitle: "New Folder",
-                                     action: #selector(MainViewController.menuNewFolder(_:)),
+                                     action: #selector(MainWindowController.menuNewFolder(_:)),
                                      keyEquivalent: "n")
         newFolder.keyEquivalentModifierMask = [.command, .shift]
         menu.addItem(withTitle: "Rename",
-                     action: #selector(MainViewController.menuRename(_:)),
+                     action: #selector(MainWindowController.menuRename(_:)),
                      keyEquivalent: "")
         menu.addItem(withTitle: "Delete Immediately…",
-                     action: #selector(MainViewController.menuDelete(_:)),
+                     action: #selector(MainWindowController.menuDelete(_:)),
                      keyEquivalent: "\u{7f}")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Get Info",
-                     action: #selector(MainViewController.menuGetInfo(_:)),
-                     keyEquivalent: "i")
-        menu.addItem(withTitle: "Refresh",
-                     action: #selector(MainViewController.menuRefresh(_:)),
-                     keyEquivalent: "r")
+
+        menu.addItem(withTitle: "Upload…",
+                     action: #selector(MainWindowController.menuUpload(_:)),
+                     keyEquivalent: "u")
+        let download = menu.addItem(withTitle: "Download",
+                                    action: #selector(MainWindowController.menuDownload(_:)),
+                                    keyEquivalent: "d")
+        download.keyEquivalentModifierMask = [.command, .shift]
+        menu.addItem(withTitle: "Choose Download Folder…",
+                     action: #selector(MainWindowController.menuChooseDownloadFolder(_:)),
+                     keyEquivalent: "")
+        menu.addItem(withTitle: "Reveal Download Folder in Finder",
+                     action: #selector(MainWindowController.menuRevealDownloadFolder(_:)),
+                     keyEquivalent: "")
         menu.addItem(.separator())
+
         menu.addItem(withTitle: "Close",
                      action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         item.submenu = menu
@@ -137,11 +133,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         menu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        let copyPath = menu.addItem(withTitle: "Copy Path",
+                                    action: #selector(MainWindowController.copyPath(_:)),
+                                    keyEquivalent: "c")
+        copyPath.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         menu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Find",
-                     action: #selector(MainViewController.performFind(_:)),
+                     action: #selector(MainWindowController.performFind(_:)),
                      keyEquivalent: "f")
         item.submenu = menu
         return item
@@ -154,44 +154,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sortItem = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
         let sortMenu = NSMenu(title: "Sort By")
         sortMenu.addItem(withTitle: "Name",
-                         action: #selector(MainViewController.sortByName(_:)),
+                         action: #selector(MainWindowController.sortByName(_:)),
                          keyEquivalent: "")
         sortMenu.addItem(withTitle: "Date Modified",
-                         action: #selector(MainViewController.sortByDateModified(_:)),
+                         action: #selector(MainWindowController.sortByDateModified(_:)),
                          keyEquivalent: "")
         sortMenu.addItem(withTitle: "Size",
-                         action: #selector(MainViewController.sortBySize(_:)),
+                         action: #selector(MainWindowController.sortBySize(_:)),
                          keyEquivalent: "")
         sortMenu.addItem(withTitle: "Kind",
-                         action: #selector(MainViewController.sortByKind(_:)),
+                         action: #selector(MainWindowController.sortByKind(_:)),
+                         keyEquivalent: "")
+        sortMenu.addItem(.separator())
+        sortMenu.addItem(withTitle: "Ascending",
+                         action: #selector(MainWindowController.sortOrderAscending(_:)),
+                         keyEquivalent: "")
+        sortMenu.addItem(withTitle: "Descending",
+                         action: #selector(MainWindowController.sortOrderDescending(_:)),
                          keyEquivalent: "")
         sortItem.submenu = sortMenu
         menu.addItem(sortItem)
+        menu.addItem(.separator())
+
+        let hiddenFiles = menu.addItem(withTitle: "Show Hidden Files",
+                                       action: #selector(MainWindowController.menuToggleHiddenFiles(_:)),
+                                       keyEquivalent: ".")
+        hiddenFiles.keyEquivalentModifierMask = [.command, .shift]
+
+        let pathBar = menu.addItem(withTitle: "Show Path Bar",
+                                   action: #selector(MainWindowController.menuTogglePathBar(_:)),
+                                   keyEquivalent: "p")
+        pathBar.keyEquivalentModifierMask = [.command, .option]
+
+        menu.addItem(withTitle: "Show Status Bar",
+                     action: #selector(MainWindowController.menuToggleStatusBar(_:)),
+                     keyEquivalent: "/")
+        menu.addItem(.separator())
+
+        menu.addItem(withTitle: "Hide Toolbar",
+                     action: #selector(NSWindow.toggleToolbarShown(_:)),
+                     keyEquivalent: "t").keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(withTitle: "Customize Toolbar…",
+                     action: #selector(NSWindow.runToolbarCustomizationPalette(_:)),
+                     keyEquivalent: "")
+        menu.addItem(.separator())
+
+        menu.addItem(withTitle: "Refresh",
+                     action: #selector(MainWindowController.menuRefresh(_:)),
+                     keyEquivalent: "r")
         menu.addItem(.separator())
 
         let fullScreen = menu.addItem(withTitle: "Enter Full Screen",
                                       action: #selector(NSWindow.toggleFullScreen(_:)),
                                       keyEquivalent: "f")
         fullScreen.keyEquivalentModifierMask = [.command, .control]
+
         item.submenu = menu
         return item
     }
 
     private func goMenuItem() -> NSMenuItem {
         let item = NSMenuItem()
-        let menu = NSMenu(title: "Go")
-        menu.addItem(withTitle: "Back",
-                     action: #selector(MainViewController.menuBack(_:)),
-                     keyEquivalent: "[")
-        menu.addItem(withTitle: "Forward",
-                     action: #selector(MainViewController.menuForward(_:)),
-                     keyEquivalent: "]")
-        menu.addItem(.separator())
-        let up = menu.addItem(withTitle: "Enclosing Folder",
-                              action: #selector(MainViewController.menuUp(_:)),
-                              keyEquivalent: "\u{F700}")
+        goMenu.addItem(withTitle: "Back",
+                       action: #selector(MainWindowController.menuBack(_:)),
+                       keyEquivalent: "[")
+        goMenu.addItem(withTitle: "Forward",
+                       action: #selector(MainWindowController.menuForward(_:)),
+                       keyEquivalent: "]")
+        goMenu.addItem(.separator())
+        let up = goMenu.addItem(withTitle: "Enclosing Folder",
+                                action: #selector(MainWindowController.menuUp(_:)),
+                                keyEquivalent: "\u{F700}")
         up.keyEquivalentModifierMask = [.command]
-        item.submenu = menu
+        let goToFolder = goMenu.addItem(withTitle: "Go to Folder…",
+                                        action: #selector(MainWindowController.menuGoToFolder(_:)),
+                                        keyEquivalent: "g")
+        goToFolder.keyEquivalentModifierMask = [.command, .shift]
+        item.submenu = goMenu
         return item
     }
 
